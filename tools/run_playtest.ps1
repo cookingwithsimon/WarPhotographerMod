@@ -3,7 +3,8 @@
 # Add -Auto to run the automated self-test instead (it closes the game and prints results to the log).
 # Add -CaptureSpike to run the photo capture format test instead of the self-test (CAPTURESPIKE lines in the log;
 # it closes the game unless -Stay is given too).
-param([switch]$Auto, [switch]$CaptureSpike, [switch]$Stay, [switch]$PushToSelf)
+# Add -AimHold to also run the camera-at-the-eye check (calibration, then up/down sweep; "SELFTEST ... aim hold" lines in the log).
+param([switch]$Auto, [switch]$CaptureSpike, [switch]$Stay, [switch]$PushToSelf, [switch]$AimHold)
 $game = "C:\Program Files (x86)\Steam\steamapps\common\Arma Reforger\ArmaReforgerSteamDiag.exe"
 $mods = Split-Path (Split-Path $PSScriptRoot)
 $args2 = @("-addonsDir", "`"$mods`"", "-addons", "WarPhotographerMod", "-world", "worlds/GameMaster/GM_Arland.ent", "-wpSelfTest", "-window", "-nosplash")
@@ -15,4 +16,5 @@ if ($CaptureSpike) {
 elseif (-not $Auto) { $args2 += "-wpSelfTestStay" }
 # -PushToSelf: the round-end image push also sends each photo to its own photographer (test on one machine)
 if ($PushToSelf) { $args2 += "-wpPushToSelf" }
+if ($AimHold) { $args2 += "-wpSelfTestAimHold" }
 Start-Process -FilePath $game -ArgumentList $args2 -WorkingDirectory (Split-Path $game)

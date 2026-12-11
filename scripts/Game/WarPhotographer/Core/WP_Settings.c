@@ -106,6 +106,32 @@ class WP_Settings
 	//! Off = the server measures the centre of the frame at the shutter.
 	bool m_bTrustClientFocus = true;
 
+	// --- Camera at the eye while looking up or down (owned by Camera, WP_AimHold; docs/CAMERA.md) ---
+	//! While raised, move the camera back to the eye when the pistol's up/down aiming layer swings it off the face.
+	//! Off once the camera has its own aiming layer, if that keeps it at the eye by itself.
+	bool m_bAimHoldEnabled = true;
+	//! Correct the local player's own character (their first-person view moves with the camera) ...
+	bool m_bAimHoldOnSelf = true;
+	//! ... and other characters this machine draws (other players, AI).
+	bool m_bAimHoldOnOthers = true;
+	//! Space the engine's weapon IK translation is in: WP_EAimHoldSpace.CAMERA (the held camera's own axes) or
+	//! CHARACTER (the character's axes). Unconfirmed: the -wpSelfTestAimHold calibration prints which one fits.
+	WP_EAimHoldSpace m_eAimHoldSpace = WP_EAimHoldSpace.CAMERA;
+	//! Multiplier per axis (x right, y up, z forward) from the measured error to the translation. -1 flips an axis,
+	//! 0 leaves it alone. The calibration prints the values that fit.
+	vector m_vAimHoldAxisGain = "1 1 1";
+	//! Seconds the correction takes to catch up with the error (lower = snappier, too low can shake).
+	float m_fAimHoldResponse = 0.08;
+	//! Errors smaller than this leave the correction where it is, in metres.
+	float m_fAimHoldDeadBand = 0.004;
+	//! Most the camera is moved, in metres.
+	float m_fAimHoldMaxOffset = 0.25;
+	//! The camera's eyepiece (centre of its back face) in the camera item's space, x right, y up, z forward, in metres.
+	//! Same as EYEPIECE in tools/anim/make_face_pose.py.
+	vector m_vAimHoldEyepiece = "0 0.0105 -0.09";
+	//! The eyepiece sits this far in front of the right eye bone, along the camera's view, in metres (EYE_GAP there).
+	float m_fAimHoldEyeGap = 0.03;
+
 	// --- Photo look: what the exposure settings do to the picture (owned by Camera, WP_PhotoLook) ---
 	//! Show exposure, depth of field, slow-shutter blur and grain in the raised viewfinder, the way the photo comes out.
 	bool m_bLookEnabled = true;

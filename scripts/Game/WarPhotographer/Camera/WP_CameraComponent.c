@@ -152,6 +152,9 @@ class WP_CameraComponent : ScriptComponent
 	//! Client: exposure state (mode, selected value, stops).
 	protected ref WP_ExposureState m_Exposure = new WP_ExposureState();
 
+	//! Every machine that draws the carrier: keeps the raised camera at the eye when looking up or down.
+	protected ref WP_AimHold m_AimHold = new WP_AimHold();
+
 	//! Client: handling.
 	protected ref WP_CameraShake m_Shake;
 	protected float m_fSuppression;			//!< 0-1
@@ -250,9 +253,10 @@ class WP_CameraComponent : ScriptComponent
 
 		bool held;
 		bool raised;
+		CharacterControllerComponent controller;
 		if (character)
 		{
-			CharacterControllerComponent controller = CharacterControllerComponent.Cast(character.FindComponent(CharacterControllerComponent));
+			controller = CharacterControllerComponent.Cast(character.FindComponent(CharacterControllerComponent));
 			if (controller)
 			{
 				BaseWeaponManagerComponent weapons = controller.GetWeaponManagerComponent();
@@ -269,6 +273,9 @@ class WP_CameraComponent : ScriptComponent
 
 		if (raised != m_bFocused)
 			OnRaisedChanged(raised);
+
+		// Owner and proxies alike, from replicated state: nothing goes over the network
+		m_AimHold.Update(owner, character, controller, raised, timeSlice);
 
 		// While at the eye, turn on the camera's own input context (Configs/System/chimeraInputCommon.conf). It sits
 		// above the movement context, so the wheel adjusts exposure instead of movement speed. Contexts have to be
@@ -287,6 +294,13 @@ class WP_CameraComponent : ScriptComponent
 			m_bWheelUpArmed = true;
 			m_bWheelDownArmed = true;
 		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The correction that keeps the raised camera at the eye (WP_AimHold), for tests and debugging.
+	WP_AimHold GetAimHold()
+	{
+		return m_AimHold;
 	}
 
 	//------------------------------------------------------------------------------------------------

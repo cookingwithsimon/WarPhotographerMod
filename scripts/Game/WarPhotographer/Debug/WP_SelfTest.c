@@ -572,6 +572,32 @@ class WP_SelfTest
 			Print(string.Format("[WarPhotographer] SELFTEST sights FOV info %1, fov %2", sights.GetFOVInfo(), sights.GetFOVInfo() != null), LogLevel.NORMAL);
 
 		Print("[WarPhotographer] SELFTEST screenshot " + System.MakeScreenshot("$profile:WarPhotographer/selftest_raised.bmp"), LogLevel.NORMAL);
+
+		// Camera at the eye looking up and down (Camera/WP_AimHoldTests.c, -wpSelfTestAimHold); it comes back through
+		// AimHoldDone
+		if (System.IsCLIParam("wpSelfTestAimHold") && camera)
+		{
+			WP_AimHoldTests.Start(m_Photographer, camera);
+			return;
+		}
+
+		Step4c2_AfterRaised();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! WP_AimHoldTests hands back here when it is done.
+	static void AimHoldDone(int failures)
+	{
+		if (!s_Test)
+			return;
+
+		s_Test.m_iFailures += failures;
+		s_Test.Step4c2_AfterRaised();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void Step4c2_AfterRaised()
+	{
 		// The pose check moves the photographer about, so that run skips the photo look shots
 		if (System.IsCLIParam("wpSelfTestPose"))
 		{

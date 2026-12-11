@@ -84,3 +84,56 @@ focus button (the focus distance stays), lower the camera, or the subject dies, 
 `WP_CameraComponent.GetFocusSubject()` and `GetFocusSubjectPoint()` give the UI the subject and the world point to draw
 the focus brackets at. The server doesn't know about the lock: with `m_bTrustClientFocus` on it takes the client's focus
 distance, otherwise it measures the centre of the frame.
+
+## Looking up and down
+
+The camera borrows the pistol's animations. Its hold poses (`WP_Camera_FaceADS_Idle`, `_Cro`, `_Pne`, PR 16) put the
+eyepiece 3 cm in front of the right eye with a level view. Up/down aiming is a separate layer on top of the hold pose,
+and the camera still uses the pistol's. That layer swings the arms about the shoulders, not about the eye, so without
+help the camera leaves the face: PR 16 measured about 11 cm at 30 degrees up and 14 cm at 30 degrees down.
+
+### The script correction (`WP_AimHold`)
+
+Every frame while raised, `WP_AimHold` measures the eyepiece (`m_vAimHoldEyepiece` in the camera item's space) against
+its spot `m_fAimHoldEyeGap` in front of the `rightEye` bone, along the camera's view. It moves the held camera by the
+difference through the character's weapon IK translation (`CharacterInputContext.SetWeaponIKTranslation`), and the
+hands follow the camera by IK. It is a closed loop: no table per pitch or stance, it also takes out the sideways drift
+while the body catches up with a turn, and it holds still once the gap is inside `m_fAimHoldDeadBand`.
+
+- Runs on every machine that draws the character, from the replicated aim and pose. It sends nothing over the network
+  and does nothing on a dedicated server.
+- Whatever the engine itself puts in the translation is kept, and the correction is added on top.
+- If the correction runs to `m_fAimHoldMaxOffset` and stays there (axes set wrong, so it pushes the camera further off),
+  it switches itself off until the camera is lowered and logs a warning.
+- Settings (all in `WP_Settings`, Camera block): `m_bAimHoldEnabled`, `m_bAimHoldOnSelf` (the local player's own
+  character; their first-person view moves with the camera), `m_bAimHoldOnOthers`, `m_eAimHoldSpace` and
+  `m_vAimHoldAxisGain` (which axes the engine's translation uses, and their signs), `m_fAimHoldResponse`,
+  `m_fAimHoldDeadBand`, `m_fAimHoldMaxOffset`.
+
+Check it with `run_playtest.ps1 -Auto -AimHold` (launch flag `-wpSelfTestAimHold`). It first pushes the translation 5 cm
+along each axis to find which axes the engine uses and prints the settings that fit, then sweeps the view from 60
+degrees down to 60 up standing, plus crouched and prone, with the correction off and on. Each line gives the
+eyepiece-to-eye gap; it passes under 2 cm up to 45 degrees. Side-on screenshots of the steep ones land in
+`$profile:WarPhotographer/aimhold_<stance>_<pitch>_<off|on>.bmp`.
+
+### Hook for the camera's own aiming layer (Dan)
+
+The proper fix is an up/down aiming layer made for the camera, which turns the arms, head and camera together so the
+eyepiece stays at the eye. When those animations exist, they replace these lines in
+`Anims/WarPhotographer/WP_Camera_Player.asi` (today they point at the pistol's `p_pst_*_aimspace_*` animations):
+
+| Stance | Lines |
+| --- | --- |
+| Standing | `Locomotion.ErcADS.AimSpace`, `AimWalkSpace`, `AimRunSpace`, `IdleAimspace`, `TurnL_Aimspace`, `TurnRAimspace` |
+| Standing, leaning | `Locomotion.ErcADS.LeanLAimspace`, `LeanRAimspace`, `LeanLWalkAimspace`, `LeanRWalkAimspace`, `LeanLFullBody`, `LeanRFullBody`, `LeanLTurnL`, `LeanLTurnR`, `LeanRTurnL`, `LeanRTurnR` |
+| Crouched | the same `Locomotion.CroADS.*` lines |
+| Prone | `Locomotion.PneADS.AimSpace`, `IdleAimspace`, `TurnL_Aimspace`, `TurnRAimspace` |
+| Adjusted stance | `Locomotion.ErcAdj.AimSpace`, `IdleAimspace`, `TurnL_Aimspace`, `TurnRAimspace` |
+
+Each new animation most likely has to match the frame layout of the pistol animation it replaces (same pitch range per
+frame; not checked yet), so start from the vanilla file named on that line. Export them as `.txa` with Enfusion Blender
+Tools and bring them in with `tools/ingest.ps1` ([ASSET_PIPELINE](ASSET_PIPELINE.md)).
+
+Nothing in script has to change when they land. Run the same check: with good animations the "off" column is already
+under 2 cm and the correction stays idle. Leave `m_bAimHoldEnabled` on as a safety net, or turn it off if the new
+layer is exact.
