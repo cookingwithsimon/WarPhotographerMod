@@ -33,3 +33,6 @@ FBX could come out with only some of its meshes, no meshes or no bones, and only
 - **Workbench and the game must be the same version.** If Steam has updated Arma Reforger Tools but not the game,
   Workbench can't compile scripts ("Can't compile Game script module!" in the log), the plugin never runs and
   Workbench sits open. Update the game in Steam first.
+- **Long paths crash texture conversion.** The texture converter (nvtt) can crash on paths over 260 characters, which
+  deep `Assets/Characters/...` paths in a nested worktree can reach. Run from a shorter path, for example a directory
+  junction to the checkout (`mklink /J C:\wp <checkout>`), and pass the `-gproj` and `-wpFiles` paths through it.

@@ -5,7 +5,8 @@
 // Building runs in the background after RegisterResourceFile / RebuildResourceFile return. Exiting straight away cut
 // imports short: an FBX came out with some meshes, no meshes or no bones depending on how far it had got, and only the
 // first new PNG of a run got its .edds. So each file is handled one at a time: start the build, wait until its output
-// is in the resource database, then sleep a settle time (Sleep lets Workbench keep building) before the next file.
+// is in the resource database (.xob for .fbx, .anm for .txa, .edds for images), then sleep a settle time (Sleep lets
+// Workbench keep building) before the next file.
 //
 // Usage:
 //   ArmaReforgerWorkbenchSteamDiag.exe -gproj <addon.gproj> -addonsDir <game addons> -wbModule=ResourceManager
@@ -98,7 +99,8 @@ class WP_RegisterResourcesPlugin : WorkbenchPlugin
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! The runtime resource a source file builds into: .fbx -> .xob, image -> .edds, anything else is its own resource.
+	//! The runtime resource a source file builds into: .fbx -> .xob, .txa -> .anm, image -> .edds, anything else is its
+	//! own resource.
 	protected string OutputOf(string file)
 	{
 		string ext;
@@ -108,6 +110,8 @@ class WP_RegisterResourcesPlugin : WorkbenchPlugin
 			ext = ext.Substring(1, ext.Length() - 1);
 		if (ext == "fbx")
 			return stem + ".xob";
+		if (ext == "txa")
+			return stem + ".anm";
 		if (ext == "png" || ext == "tga" || ext == "tif" || ext == "tiff" || ext == "dds")
 			return stem + ".edds";
 		return file;
