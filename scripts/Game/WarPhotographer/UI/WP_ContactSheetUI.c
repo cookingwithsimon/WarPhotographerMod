@@ -13,9 +13,23 @@
 //   MenuTabLeft / MenuTabRight                 previous / next page
 //   MenuSelect                                 pick the frame as a select, or drop it
 //   MenuRefresh                                write a caption for the frame (keyboard; console virtual keyboard
-//                                              via EditBoxWidget.ActivateWriteMode). Leaving write mode keeps it;
-//                                              an empty caption goes back to the automatic one.
+//                                              via EditBoxWidget.ActivateWriteMode). Enter (or A) keeps it, Esc
+//                                              (or B) cancels and leaves the old caption; an empty caption goes back
+//                                              to the automatic one.
 //   MenuBack                                   done
+//
+// Input: the sheet is a widget overlay, not a MenuManager menu, so the game keeps running its in-game contexts
+// (IngameContext: Esc opens the pause menu, J tasks, P scoreboard, Y Game Master; the character contexts: inventory,
+// map, gadgets, our camera keys). The sheet activates its own context every frame, WP_ContactSheetContext
+// (chimeraInputCommon.conf, Priority 105, no Overlay flag), which holds only the menu actions above. A context
+// without Overlay switches off every lower-priority context, so those game keys don't fire while the sheet is up.
+// It sits just under VONContext (110, Overlay) so push-to-talk still works. While a caption is being typed,
+// MenuTextEditContext (vanilla, Priority 990) is on instead and blocks the sheet's own keys too.
+//
+// Menu Select and Back are click actions: they fire when Enter/A or Esc/B is released, after the edit box has already
+// left write mode on the key going down. So for m_iSheetInputGuardMs after typing ends, Select and Back are ignored;
+// without that the Enter that kept a caption would also pick the frame, and the Esc that cancelled it would also close
+// the sheet.
 //
 // Picks are server-authoritative: the screen asks the server (SCR_PlayerController.WP_SendSelect) and only marks a
 // frame once the server answers (OnSelectResult). While the sheet is open the character's movement, weapon and view
@@ -38,6 +52,17 @@ class WP_ContactSheetUI
 	protected static const int COLOR_DIM = 0xB4000000;
 	protected static const int COLOR_BAR_BACK = 0xFF2E2B27;
 	protected static const int COLOR_RULE = 0xFF3A3631;
+
+	//! Input context the sheet activates every frame (Configs/System/chimeraInputCommon.conf).
+	protected static const string INPUT_CONTEXT = "WP_ContactSheetContext";
+	//! Vanilla context for typing in an edit box.
+	protected static const string INPUT_CONTEXT_TEXT = "MenuTextEditContext";
+	//! After write mode ends with no Enter or Esc heard yet, wait this many ticks for the action before deciding.
+	protected static const int EDIT_SETTLE_TICKS = 3;
+
+	protected static const int EDIT_UNDECIDED = 0;
+	protected static const int EDIT_KEEP = 1;
+	protected static const int EDIT_CANCEL = 2;
 
 	protected static ref WP_ContactSheetUI s_Instance;
 
@@ -81,7 +106,15 @@ class WP_ContactSheetUI
 	protected int m_iEditingPhotoId = -1;
 	protected bool m_bEditSeenWriteMode;
 	protected int m_iEditTicks;
+	protected int m_iEditEndedTicks;		//!< ticks since write mode ended with no decision yet
+	protected int m_iEditDecision = EDIT_UNDECIDED;
 	protected int m_iPendingCaptionPhotoId = -1;
+
+	// Swallowing stray keys
+	protected int m_iInputGuardUntil;		//!< System.GetTickCount() before which Select and Back are ignored
+	protected int m_iPauseLeakUntil;		//!< the game's MenuOpen fired; close the pause menu it opens before this
+	protected bool m_bPauseLeakReported;
+	protected bool m_bMenuOnTopLastTick;	//!< a game menu was already up last frame (its own Esc is not a leak)
 
 	//------------------------------------------------------------------------------------------------
 	static WP_ContactSheetUI Get()
@@ -186,6 +219,12 @@ class WP_ContactSheetUI
 		m_iPendingPhotoId = -1;
 		m_iPendingCaptionPhotoId = -1;
 		m_sMessage = string.Empty;
+		m_iPauseLeakUntil = 0;
+		m_bMenuOnTopLastTick = false;
+
+		// The sheet can open on the button that used the press point (A on a controller): don't let its release pick
+		// the first frame.
+		GuardInput();
 
 		PlayerController local = GetGame().GetPlayerController();
 		if (local)
@@ -509,7 +548,7 @@ class WP_ContactSheetUI
 			captionLabel = "CAPTION (YOURS)";
 
 		if (frame.m_iPhotoId == m_iEditingPhotoId)
-			captionLabel = string.Format("WRITING A CAPTION (UP TO %1 CHARACTERS). ENTER TO KEEP, EMPTY FOR AUTOMATIC", m_Sheet.m_iMaxCaptionLength);
+			captionLabel = string.Format("WRITING A CAPTION (UP TO %1 CHARACTERS). KEEP IT, OR CANCEL FOR NO CHANGE. EMPTY = AUTOMATIC", m_Sheet.m_iMaxCaptionLength);
 		else if (frame.m_iPhotoId == m_iPendingCaptionPhotoId)
 			captionLabel = "SENDING CAPTION...";
 
@@ -649,9 +688,9 @@ class WP_ContactSheetUI
 		if (m_iEditingPhotoId != -1)
 		{
 			if (keyboard)
-				m_wHint.SetText("TYPE YOUR CAPTION     ENTER: keep it");
+				m_wHint.SetText("TYPE YOUR CAPTION     ENTER: keep it     ESC: cancel");
 			else
-				m_wHint.SetText("TYPE YOUR CAPTION     CONFIRM: keep it");
+				m_wHint.SetText("TYPE YOUR CAPTION     CONFIRM: keep it     BACK: cancel");
 
 			return;
 		}
@@ -766,6 +805,8 @@ class WP_ContactSheetUI
 		if (m_bListening)
 			return;
 
+		// One set of listeners for as long as the sheet is open; the handlers check what state the sheet is in
+		// (browsing, typing, just finished typing) rather than adding and removing listeners mid-press.
 		InputManager input = GetGame().GetInputManager();
 		input.AddActionListener("MenuLeft", EActionTrigger.DOWN, OnLeft);
 		input.AddActionListener("MenuRight", EActionTrigger.DOWN, OnRight);
@@ -776,6 +817,8 @@ class WP_ContactSheetUI
 		input.AddActionListener("MenuSelect", EActionTrigger.DOWN, OnSelect);
 		input.AddActionListener("MenuBack", EActionTrigger.DOWN, OnBack);
 		input.AddActionListener("MenuRefresh", EActionTrigger.DOWN, OnCaption);
+		input.AddActionListener("MenuTextEditBack", EActionTrigger.DOWN, OnEditKeep);
+		input.AddActionListener("MenuOpen", EActionTrigger.DOWN, OnPauseLeak);
 		m_bListening = true;
 
 		ScriptCallQueue queue = GetGame().GetCallqueue();
@@ -784,10 +827,9 @@ class WP_ContactSheetUI
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void StopListening(bool keepTicking = false)
+	protected void StopListening()
 	{
-		if (!keepTicking)
-			GetGame().GetCallqueue().Remove(Tick);
+		GetGame().GetCallqueue().Remove(Tick);
 
 		if (!m_bListening)
 			return;
@@ -804,6 +846,8 @@ class WP_ContactSheetUI
 			input.RemoveActionListener("MenuSelect", EActionTrigger.DOWN, OnSelect);
 			input.RemoveActionListener("MenuBack", EActionTrigger.DOWN, OnBack);
 			input.RemoveActionListener("MenuRefresh", EActionTrigger.DOWN, OnCaption);
+			input.RemoveActionListener("MenuTextEditBack", EActionTrigger.DOWN, OnEditKeep);
+			input.RemoveActionListener("MenuOpen", EActionTrigger.DOWN, OnPauseLeak);
 		}
 
 		m_bListening = false;
@@ -833,15 +877,87 @@ class WP_ContactSheetUI
 			return;
 		}
 
+		ClosePauseLeak();
+
+		// A game menu or dialog on top (pause menu, a vote, the Game Master editor): leave the keys to it.
+		m_bMenuOnTopLastTick = IsGameMenuOnTop();
+		if (m_bMenuOnTopLastTick)
+			return;
+
 		if (m_iEditingPhotoId != -1)
 		{
 			TickEditing();
 			return;
 		}
 
-		// Menu actions only fire while a menu context is active
-		GetGame().GetInputManager().ActivateContext("MenuContext");
+		// The sheet's own context: the menu actions, with every lower-priority game context switched off
+		GetGame().GetInputManager().ActivateContext(INPUT_CONTEXT);
 		UpdateHint();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected bool IsGameMenuOnTop()
+	{
+		MenuManager menus = GetGame().GetMenuManager();
+		return menus != null && (menus.IsAnyMenuOpen() || menus.IsAnyDialogOpen());
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Ignore Select and Back for a moment: the click that is still on its way from a key already pressed.
+	protected void GuardInput()
+	{
+		m_iInputGuardUntil = System.GetTickCount() + WP_Settings.Get().m_iSheetInputGuardMs;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! True while Select and Back are being ignored. Public for the self-test.
+	bool IsInputGuarded()
+	{
+		return System.GetTickCount() < m_iInputGuardUntil;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! True while the sheet takes browse and pick keys: open, not typing, no game menu on top.
+	protected bool TakesSheetInput()
+	{
+		return m_wRoot != null && m_Sheet != null && m_iEditingPhotoId == -1 && !IsGameMenuOnTop();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The game's MenuOpen (Esc, Start) only lives in IngameContext, which the sheet's context should switch off. If
+	//! it fires anyway, the vanilla listener opens the pause menu over the sheet: note it, and close that menu.
+	protected void OnPauseLeak(float value = 0, EActionTrigger reason = 0)
+	{
+		// Esc in a game menu that was already up is that menu's business
+		if (!m_wRoot || m_bMenuOnTopLastTick)
+			return;
+
+		m_iPauseLeakUntil = System.GetTickCount() + 500;
+		if (!m_bPauseLeakReported)
+		{
+			m_bPauseLeakReported = true;
+			Print("[WarPhotographer] Contact sheet: the game's MenuOpen fired while the sheet was open, so its input context isn't blocking IngameContext. Closing the pause menu it opened.", LogLevel.WARNING);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ClosePauseLeak()
+	{
+		if (m_iPauseLeakUntil == 0)
+			return;
+
+		if (System.GetTickCount() > m_iPauseLeakUntil)
+		{
+			m_iPauseLeakUntil = 0;
+			return;
+		}
+
+		MenuManager menus = GetGame().GetMenuManager();
+		if (menus && menus.FindMenuByPreset(ChimeraMenuPreset.PauseMenu))
+		{
+			menus.CloseMenuByPreset(ChimeraMenuPreset.PauseMenu);
+			m_iPauseLeakUntil = 0;
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -889,55 +1005,102 @@ class WP_ContactSheetUI
 	//------------------------------------------------------------------------------------------------
 	protected void OnLeft(float value = 0, EActionTrigger reason = 0)
 	{
-		MoveFocus(-1);
+		if (TakesSheetInput())
+			MoveFocus(-1);
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnRight(float value = 0, EActionTrigger reason = 0)
 	{
-		MoveFocus(1);
+		if (TakesSheetInput())
+			MoveFocus(1);
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnUp(float value = 0, EActionTrigger reason = 0)
 	{
-		MoveFocus(-COLUMNS);
+		if (TakesSheetInput())
+			MoveFocus(-COLUMNS);
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnDown(float value = 0, EActionTrigger reason = 0)
 	{
-		MoveFocus(COLUMNS);
+		if (TakesSheetInput())
+			MoveFocus(COLUMNS);
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnPageBack(float value = 0, EActionTrigger reason = 0)
 	{
-		MoveFocus(-PerPage());
+		if (TakesSheetInput())
+			MoveFocus(-PerPage());
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnPageForward(float value = 0, EActionTrigger reason = 0)
 	{
-		MoveFocus(PerPage());
+		if (TakesSheetInput())
+			MoveFocus(PerPage());
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnSelect(float value = 0, EActionTrigger reason = 0)
 	{
-		ToggleFocused();
+		PressSelect();
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnBack(float value = 0, EActionTrigger reason = 0)
 	{
-		Close();
+		PressBack();
 	}
 
 	//------------------------------------------------------------------------------------------------
 	protected void OnCaption(float value = 0, EActionTrigger reason = 0)
 	{
-		StartCaption();
+		if (TakesSheetInput())
+			StartCaption();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Enter or A while typing (MenuTextEditBack, a key-down action, so it comes before the edit box's own Enter
+	//! handling has been seen by Tick): keep the caption.
+	protected void OnEditKeep(float value = 0, EActionTrigger reason = 0)
+	{
+		if (m_iEditingPhotoId != -1)
+			m_iEditDecision = EDIT_KEEP;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! What Confirm (Enter, A) does on the sheet. Public for the self-test.
+	void PressSelect()
+	{
+		if (!TakesSheetInput() || IsInputGuarded())
+			return;
+
+		ToggleFocused();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! What Back (Esc, B) does on the sheet: cancel the caption being typed, or put the sheet away. Back that
+	//! arrives just after typing ended is the release of the key that ended it, so it does nothing. Public for the
+	//! self-test.
+	void PressBack()
+	{
+		if (!m_wRoot)
+			return;
+
+		if (m_iEditingPhotoId != -1)
+		{
+			CancelCaption();
+			return;
+		}
+
+		if (IsInputGuarded() || IsGameMenuOnTop())
+			return;
+
+		Close();
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -976,12 +1139,45 @@ class WP_ContactSheetUI
 		m_iEditingPhotoId = frame.m_iPhotoId;
 		m_bEditSeenWriteMode = false;
 		m_iEditTicks = 0;
+		m_iEditEndedTicks = 0;
+		m_iEditDecision = EDIT_UNDECIDED;
 
-		// Arrows, Q/E and Enter belong to the text while typing
-		StopListening(true);
+		// The letters belong to the text while typing. Tick switches to MenuTextEditContext from the next frame;
+		// the sheet's listeners stay on but ignore browse and pick keys while a caption is being written.
 		GetGame().GetWorkspace().SetFocusedWidget(m_wEditBox);
 		m_wEditBox.ActivateWriteMode();
 		Refresh();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! For the self-test.
+	bool IsEditingCaption()
+	{
+		return m_iEditingPhotoId != -1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Replace the text being typed. For the self-test.
+	void SetCaptionDraft(string text)
+	{
+		if (m_wEditBox)
+			m_wEditBox.SetText(text);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Keep what was typed (Enter, A, or the console keyboard's OK). Public for the self-test.
+	void KeepCaption()
+	{
+		if (m_iEditingPhotoId != -1)
+			FinishCaption(true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Throw away what was typed and leave the caption as it was (Esc, B). Public for the self-test.
+	void CancelCaption()
+	{
+		if (m_iEditingPhotoId != -1)
+			FinishCaption(false);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -998,7 +1194,9 @@ class WP_ContactSheetUI
 	//------------------------------------------------------------------------------------------------
 	protected void TickEditing()
 	{
-		GetGame().GetInputManager().ActivateContext("MenuTextEditContext");
+		// Vanilla's text-entry context (Priority 990, no Overlay): every game key and the sheet's own keys are off
+		// while typing. It carries MenuTextEditBack (Enter, A: keep) and MenuBack (Esc, B: cancel).
+		GetGame().GetInputManager().ActivateContext(INPUT_CONTEXT_TEXT);
 		UpdateHint();
 
 		if (!m_wEditBox)
@@ -1018,17 +1216,40 @@ class WP_ContactSheetUI
 		if (m_wCaptionText)
 			m_wCaptionText.SetText(EditDisplayText());
 
+		// Enter/A or Esc/B was heard: do what it says, whether or not the edit box has left write mode by itself.
+		if (m_iEditDecision == EDIT_KEEP)
+		{
+			FinishCaption(true);
+			return;
+		}
+
+		if (m_iEditDecision == EDIT_CANCEL)
+		{
+			FinishCaption(false);
+			return;
+		}
+
 		m_iEditTicks++;
 		if (m_wEditBox.IsInWriteMode())
 		{
 			m_bEditSeenWriteMode = true;
+			m_iEditEndedTicks = 0;
 			return;
 		}
 
-		// Enter or Esc (or the console keyboard closing) ends write mode: keep what was typed.
 		if (m_bEditSeenWriteMode)
 		{
-			FinishCaption(true);
+			// Write mode ended and neither action has come in yet. Enter's action is a key-down one, so give it a
+			// few ticks in case this tick ran before the listener. Then: on a keyboard the edit box ends write mode
+			// itself only on Enter (already heard) or Esc, so it was Esc: cancel. On a controller or console the
+			// virtual keyboard closing with OK doesn't always send an action (vanilla SCR_EditBoxComponent says the
+			// same), so keep; its Cancel leaves the old text, which FinishCaption doesn't send.
+			m_iEditEndedTicks++;
+			if (m_iEditEndedTicks < EDIT_SETTLE_TICKS)
+				return;
+
+			bool keyboard = GetGame().GetInputManager().IsUsingMouseAndKeyboard();
+			FinishCaption(!keyboard);
 			return;
 		}
 
@@ -1041,8 +1262,9 @@ class WP_ContactSheetUI
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Stop writing; send the caption to the server if send is true.
-	protected void FinishCaption(bool send)
+	//! Stop writing; send the caption to the server if keep is true and it changed. Either way the sheet stays open
+	//! on the same frame, and Select and Back are ignored for a moment (see the file header).
+	protected void FinishCaption(bool keep)
 	{
 		int photoId = m_iEditingPhotoId;
 		string text;
@@ -1050,10 +1272,32 @@ class WP_ContactSheetUI
 			text = m_wEditBox.GetText();
 
 		EndEditBox();
-		StartListening();
+		GuardInput();
 
-		if (send && photoId != -1)
+		if (photoId == -1 || !m_Sheet)
+		{
+			Refresh();
+			return;
+		}
+
+		int index = m_Sheet.FindFrame(photoId);
+		string before;
+		if (index >= 0)
+			before = m_Sheet.m_aFrames[index].m_sCaption;
+
+		if (!keep)
+		{
+			if (m_sMessage.IsEmpty())
+				SetMessage("Caption not changed.", COLOR_TEXT_SOFT);
+		}
+		else if (WP_PictureDesk.CleanCaption(text, m_Sheet.m_iMaxCaptionLength) == before)
+		{
+			SetMessage("Caption not changed.", COLOR_TEXT_SOFT);
+		}
+		else
+		{
 			SendCaption(photoId, text);
+		}
 
 		Refresh();
 	}
@@ -1075,6 +1319,8 @@ class WP_ContactSheetUI
 	protected void EndEditBox()
 	{
 		m_iEditingPhotoId = -1;
+		m_iEditDecision = EDIT_UNDECIDED;
+		m_iEditEndedTicks = 0;
 		if (!m_wEditBox)
 			return;
 
@@ -1120,5 +1366,19 @@ class WP_ContactSheetUI
 	int GetFocused()
 	{
 		return m_iFocused;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! A pick or drop is waiting for the server. For the self-test.
+	bool IsSendingSelect()
+	{
+		return m_iPendingPhotoId != -1;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! A caption is waiting for the server. For the self-test.
+	bool IsSendingCaption()
+	{
+		return m_iPendingCaptionPhotoId != -1;
 	}
 }

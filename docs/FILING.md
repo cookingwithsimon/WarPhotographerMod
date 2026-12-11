@@ -40,6 +40,15 @@ point reopens it to look again or swap picks, until the round ends.
 - Screen: `WP_ContactSheetUI` (UI), menu actions only, so it works on a controller: browse with MenuLeft/Right/Up/Down,
   page with MenuTabLeft/Right, pick or drop with MenuSelect, done with MenuBack. Character controls are off while it
   is open; it closes on death and when the front page appears.
+- Keys while the sheet is open: it isn't a MenuManager menu, so it activates its own input context every frame,
+  `WP_ContactSheetContext` (Priority 105, no Overlay flag, in `Configs/System/chimeraInputCommon.conf`). That switches
+  off the game's lower contexts (IngameContext: Esc pause menu, J, P, Y; the character and camera keys) but leaves
+  VON push-to-talk (110) working. While a caption is typed, vanilla `MenuTextEditContext` (990) is on instead, so
+  letters only go into the caption. If a game menu or dialog opens on top, the sheet stops taking keys until it closes.
+  If the game's MenuOpen still fires, the sheet logs a warning and closes the pause menu it opened.
+- Menu Select and Back fire when the key is released, after typing has already ended on the key going down. So after
+  the sheet opens and after a caption ends, Select and Back are ignored for `m_iSheetInputGuardMs` (400 ms): the Enter
+  that kept a caption doesn't also pick the frame, and the Esc that cancelled it doesn't close the sheet.
 - Front page: `WP_FrontPageDesk` composes from `WP_PictureDesk.GetFrontPageCandidates`: the selects, or every filed
   photo if nobody picked anything all round (so a round is never blank).
 - `WP_PictureDesk.GetOnSelectChanged()` fires after every pick or drop `(record, playerId, selected)`. Capture's image
@@ -47,7 +56,8 @@ point reopens it to look again or swap picks, until the round ends.
 - Captions: every photo gets an automatic caption at the shutter (`WP_CaptionWriter`, Scoring), built from what was in
   frame: side, role or vehicle type, how many, what was happening (firing, under fire, a blast, medics at work, a
   comrade falling, a wreck, a look into the lens) and the light (dawn, dusk, night). On the contact sheet the player
-  can write their own (MenuRefresh, then type; leaving write mode keeps it). The server checks it like a pick, makes
+  can write their own (MenuRefresh, then type; Enter or A keeps it, Esc or B cancels and leaves the caption as it was;
+  on a console keyboard, closing it with OK keeps it). An unchanged caption isn't sent. The server checks it like a pick, makes
   it one line of at most `m_iMaxCaptionLength` (100) characters, and stores it in `m_sCaption`. An empty caption goes
   back to the automatic one. The front page prints `WP_PhotoRecord.GetCaptionText()` plus grid, time and
   photographer. `m_bPlayerCaptions` turns player captions off for servers that don't want free text on the page.

@@ -246,6 +246,9 @@ class WP_SelfTest
 
 				// Contact sheet and selects (picture desk rules, wire format, front page candidates, the screen)
 				m_iFailures += WP_SelectsTests.Run(m_iPlayerId, m_Photographer);
+
+				// Contact sheet keys: Back and Confirm around caption typing (UI)
+				m_iFailures += WP_ContactSheetUITests.Run(m_iPlayerId);
 			}
 		}
 
