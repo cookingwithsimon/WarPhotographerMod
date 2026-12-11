@@ -84,3 +84,84 @@ focus button (the focus distance stays), lower the camera, or the subject dies, 
 `WP_CameraComponent.GetFocusSubject()` and `GetFocusSubjectPoint()` give the UI the subject and the world point to draw
 the focus brackets at. The server doesn't know about the lock: with `m_bTrustClientFocus` on it takes the client's focus
 distance, otherwise it measures the centre of the frame.
+
+## Looking up and down
+
+The camera borrows the pistol's animations. Its hold poses (`WP_Camera_FaceADS_Idle`, `_Cro`, `_Pne`, PR 16) put the
+eyepiece 3 cm in front of the right eye with a level view, but up/down aiming swings the arms about the shoulders, not
+about the eye, so without help the camera leaves the face. Measured on the PC (PR 43, run 1), gap between the
+eyepiece and its spot in front of the eye:
+
+| Stance | 45 down | 30 down | level | 30 up | 45 up |
+| --- | --- | --- | --- | --- | --- |
+| Standing | 19.4 cm | 13.3 cm | 0.4 cm | 11.1 cm | 15.7 cm |
+| Crouched | | 15.5 cm | 0.7 cm | 12.6 cm | |
+| Prone (at 15 down and up) | | 6.7 cm | 0.3 cm | 6.5 cm | |
+
+### The script correction (`WP_AimHold`)
+
+Every frame while raised, `WP_AimHold` measures the eyepiece (`m_vAimHoldEyepiece` in the camera item's space) against
+its spot `m_fAimHoldEyeGap` in front of the `rightEye` bone, along the camera's view. It then bends both arms with a
+two-bone solve (upper arm, forearm, hand) so the wrists move by that gap, the elbows stay on the side they bend to, and
+the hands keep their angle, so the camera still points where the player aims. The bends go on top of the animation
+with `Animation.SetBoneMatrix`, as an offset in each bone's own axes.
+
+It is a closed loop: each frame it adds a share of the remaining gap (`m_fAimHoldResponse`) to the bends it already
+holds. It needs no table per pitch or stance, it also takes out the sideways drift while the body catches up with a
+turn, and it holds still once the gap is inside `m_fAimHoldDeadBand`.
+
+- Runs on every machine that draws the character, from the replicated aim and pose. It sends nothing over the network
+  and does nothing on a dedicated server.
+- The bends come off when the camera is lowered, put away or handed to someone else.
+- If the gap stays over `m_fAimHoldMaxOffset` for most of a second while correcting, it switches itself off until the
+  camera is lowered and logs a warning.
+- Settings (all in `WP_Settings`, Camera block): `m_bAimHoldEnabled`, `m_bAimHoldOnSelf` (the local player's own
+  character; their first-person view moves with the camera), `m_bAimHoldOnOthers`, `m_bAimHoldLeftArm` (off if the
+  game already moves the left hand with the camera), `m_fAimHoldResponse`, `m_fAimHoldDeadBand`, `m_fAimHoldMaxOffset`.
+
+What the PC runs of PR 43 found about the script hooks (11 Dec 2026):
+
+- `CharacterInputContext.SetWeaponIKTranslation` reads back what script set, but doesn't move the held weapon.
+- `CharacterAnimationComponent.SetIKTarget` accepts none of the binding names tried for hands, arms, spine or weapon
+  (and `HeadLook`/`HeadLook`, which vanilla AI uses, did nothing measurable either).
+- `Animation.SetBone` / `SetBoneMatrix` on character bones work: a 5 cm push moved `RightShoulder`, `RightHand`,
+  `RightHandProp` and `Spine5` by 5 cm along the bone's own axes, and the camera with them.
+- `SetAnimAimY(0)` moved the camera 2.8 cm: some, but not the aiming layer's full swing.
+- Pointing `Locomotion.ErcADS.AimSpace`, `CroADS.AimSpace` and `PneADS.AimSpace` at the vanilla rifle ADS aimspaces
+  (`p_rfl_erc_aimspace_ads`, `p_rfl_cro_aimspace_ads`, `p_rfl_pne_ads_aimspace`) left the gaps unchanged, so those
+  lines are not what swings the camera while raised.
+
+Result on the PC (PR 43, run 3 at `283a9b6`, 11 Dec 2026): all checks pass. Gap with the correction off and on:
+
+| Stance | 60 down | 45 down | 30 down | 15 down | level | 15 up | 30 up | 45 up | 60 up |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Standing | 25.0 / 0.2 | 19.4 / 0.2 | 13.5 / 0.3 | 6.9 / 0.3 | 0.4 / 0.3 | 5.7 / 0.4 | 11.0 / 0.3 | 15.7 / 0.4 | 19.8 / 0.1 |
+| Crouched | | | 15.4 / 0.3 | | 0.5 / 0.4 | | 12.7 / 0.4 | | |
+| Prone | | | | 6.8 / 0.2 | 0.3 / 0.2 | 6.2 / 0.4 | | | |
+
+The right hand held the camera exactly (0.0 cm), the left hand moved 0.6 cm at most, the camera turned 0.7 degrees at
+most, and the correction never gave up. Bending only the right arm left the left hand 10.7 cm off the camera at 30 up,
+so the game doesn't move the left hand by itself: keep `m_bAimHoldLeftArm` on. In first person the player's view moves
+with the camera, 10.5 cm at 30 up and 13.1 cm at 30 down (`m_bAimHoldOnSelf`); whether that feels right is a hands-on
+check.
+
+Check it with `run_playtest.ps1 -Auto -AimHold` (launch flag `-wpSelfTestAimHold`). It sweeps the view from 60
+degrees down to 60 up standing, plus crouched and prone, with the correction off and on. Each line gives the gap, how
+far each hand moved against the camera (the grip should hold) and how far the camera turned (it should keep its aim).
+It passes under 2 cm up to 45 degrees. One extra standing sample at 30 up bends only the right arm, to show whether the
+game moves the left hand with the camera by itself. Side-on screenshots of the steep ones land in
+`$profile:WarPhotographer/aimhold_<stance>_<pitch>_<off|on>.bmp`.
+
+### Hook for the camera's own aiming layer (Dan)
+
+The proper fix is an up/down aiming layer made for the camera, which turns the arms, head and camera together so the
+eyepiece stays at the eye. Which `.asi` lines it has to replace is still open: swapping the three `Locomotion.*ADS.AimSpace`
+lines changed nothing (above), so the swing comes from another layer. Candidates in
+`Anims/WarPhotographer/WP_Camera_Player.asi`, all pistol animations today: `Locomotion.<stance>ADS.IdleAimspace`
+(`p_pst_*_aimspace_body_ads`), the `IdleTurn.<stance>Ras.Aimspace` lines, the `AimWalkSpace` / `AimRunSpace` lines and
+the lean aimspaces. A Workbench look at the vanilla player graph (which node reads which line while aiming down sights)
+will settle it before Dan starts.
+
+Nothing in script has to change when the animations land. Run the same check: with good animations the "off" column is
+already under 2 cm and the correction stays idle. Leave `m_bAimHoldEnabled` on as a safety net, or turn it off if the
+new layer is exact.
