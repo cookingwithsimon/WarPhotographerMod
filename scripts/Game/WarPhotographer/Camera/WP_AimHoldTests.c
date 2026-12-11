@@ -136,7 +136,7 @@ class WP_AimHoldTests
 		m_eStance = ECharacterStance.STAND;
 		m_fPitch = 30;
 		m_iWaits = 0;
-		WaitReady("CalibrateRest", 3000);
+		WaitReady("Probe", 3000);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -177,6 +177,8 @@ class WP_AimHoldTests
 
 		if (m_bProbing)
 			controller.GetInputContext().SetWeaponIKTranslation(m_vProbeBase + m_vProbe);
+
+		ApplyMechanismProbe();
 
 		PlaceSideCamera();
 	}
@@ -226,7 +228,9 @@ class WP_AimHoldTests
 	//------------------------------------------------------------------------------------------------
 	protected void Dispatch(string next)
 	{
-		if (next == "CalibrateRest")
+		if (next == "Probe")
+			ProbeStart();
+		else if (next == "CalibrateRest")
 			CalibrateRest();
 		else if (next == "SampleOff")
 			SampleOff();
@@ -241,6 +245,191 @@ class WP_AimHoldTests
 		vector target;
 		WP_AimHold.Measure(m_Character, m_Camera.GetOwner(), eyepiece, target);
 		return eyepiece;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	// 0. Which script hooks move the camera at all (run 1 of PR 43: the weapon IK translation reads back but the
+	// camera moved 0.13 of 3 cm per cm pushed, so it is ignored). Each probe pushes for PROBE_MS every frame and
+	// reports how far the eyepiece, the right hand and the head moved, in the character's axes.
+	//------------------------------------------------------------------------------------------------
+	protected static const int PROBE_MS = 1200;
+	protected static const string HAND_IK_BONE = "RightHand_IK_Target";
+
+	//! Probe list: kind (1 IK target, 2 SetBone, 3 SetAnimAimY), and two strings (binding and bone, or bone).
+	protected ref array<int> m_aProbeKinds = {};
+	protected ref array<string> m_aProbeA = {};
+	protected ref array<string> m_aProbeB = {};
+	protected int m_iProbe = -1;
+	protected int m_iProbeKind;
+	protected string m_sProbeA;
+	protected string m_sProbeB;
+	protected vector m_vProbeTarget;
+	protected vector m_vProbeAngles;
+	protected vector m_vProbeEyepiece;
+	protected vector m_vProbeHand;
+	protected vector m_vProbeHead;
+	protected vector m_vProbeForward;
+	//! Pairs that SetIKTarget accepted.
+	protected ref array<string> m_aIkWorks = {};
+
+	//------------------------------------------------------------------------------------------------
+	protected vector BoneModel(string bone)
+	{
+		Animation anim = m_Character.GetAnimation();
+		vector mat[4];
+		if (!anim.GetBoneMatrix(anim.GetBoneIndex(bone), mat))
+			return vector.Zero;
+
+		return mat[3];
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ProbeStart()
+	{
+		// Which IK bindings the player graph knows. SetIKTarget returns false for a binding it doesn't know.
+		// Vanilla only ever uses "HeadLook" (SCR_AICinematicLookAt), so that one is the control.
+		CharacterAnimationComponent anim = CharacterAnimationComponent.Cast(m_Character.FindComponent(CharacterAnimationComponent));
+		array<string> bindings = {"HeadLook", "RightHandIK", "RightHand", "RightHand_IK_Target", "RightHandIKTarget", "RightArmIK", "RightArm", "HandIK", "HandsIK", "ArmIK", "WeaponIK", "WeaponAim", "Weapon", "SpineIK", "Spine_IK_Target", "LeftHandIK", "LeftHand_IK_Target"};
+		array<string> bones = {"HeadLook", HAND_IK_BONE, "RightHand", "RightHandProp", "Spine_IK_Target", "LeftHand_IK_Target"};
+		vector hand = BoneModel(HAND_IK_BONE);
+		string accepted = "";
+		foreach (string binding : bindings)
+		{
+			foreach (string bone : bones)
+			{
+				if (anim && anim.SetIKTarget(binding, bone, hand, vector.Zero))
+				{
+					m_aIkWorks.Insert(binding + "|" + bone);
+					accepted += " " + binding + "/" + bone;
+				}
+			}
+		}
+
+		Info("SetIKTarget accepts (binding/bone):" + accepted);
+
+		AddProbe(3, "", "");
+		AddProbe(2, HAND_IK_BONE, "");
+		AddProbe(2, "RightHandProp", "");
+		AddProbe(2, "RightHand", "");
+		AddProbe(2, "RightShoulder", "");
+		AddProbe(2, "Spine5", "");
+		int ikTests;
+		foreach (string pair : m_aIkWorks)
+		{
+			array<string> parts = {};
+			pair.Split("|", parts, false);
+			if (parts[0] == "HeadLook" || ikTests >= 8)
+				continue;
+
+			AddProbe(1, parts[0], parts[1]);
+			ikTests++;
+		}
+
+		// Last, so a target that sticks after the probe can't spoil the others
+		AddProbe(1, "HeadLook", "HeadLook");
+		m_iProbe = -1;
+		ProbeNext();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void AddProbe(int kind, string a, string b)
+	{
+		m_aProbeKinds.Insert(kind);
+		m_aProbeA.Insert(a);
+		m_aProbeB.Insert(b);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ProbeNext()
+	{
+		m_iProbe++;
+		if (m_iProbe >= m_aProbeKinds.Count())
+		{
+			m_iProbeKind = 0;
+			Info(string.Format("after the probes: gap %1 (compare with the calibration line below; a big change means a probe stuck)", Cm(WP_AimHold.MeasureGap(m_Character, m_Camera.GetOwner()))));
+			CalibrateRest();
+			return;
+		}
+
+		m_vProbeEyepiece = Eyepiece();
+		m_vProbeHand = BoneModel("RightHand");
+		m_vProbeHead = BoneModel("Head");
+		m_vProbeForward = CameraForward();
+
+		// IK targets: the hand IK target bone's own position, 5 cm higher, with its own rotation
+		vector ik[4];
+		Animation anim = m_Character.GetAnimation();
+		anim.GetBoneMatrix(anim.GetBoneIndex(HAND_IK_BONE), ik);
+		m_vProbeTarget = ik[3] + "0 0.05 0";
+		vector rot[3];
+		rot[0] = ik[0];
+		rot[1] = ik[1];
+		rot[2] = ik[2];
+		m_vProbeAngles = Math3D.MatrixToAngles(rot) * Math.DEG2RAD;
+		if (m_aProbeA[m_iProbe] == "HeadLook")
+			m_vProbeTarget = BoneModel("Head") + "0 0.5 1";
+
+		m_sProbeA = m_aProbeA[m_iProbe];
+		m_sProbeB = m_aProbeB[m_iProbe];
+		m_iProbeKind = m_aProbeKinds[m_iProbe];
+		GetGame().GetCallqueue().CallLater(ProbeRead, PROBE_MS);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected vector CameraForward()
+	{
+		vector mat[4];
+		m_Camera.GetOwner().GetWorldTransform(mat);
+		return mat[2];
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! From Tick, every frame while a probe runs.
+	protected void ApplyMechanismProbe()
+	{
+		if (m_iProbeKind == 1)
+		{
+			CharacterAnimationComponent anim = CharacterAnimationComponent.Cast(m_Character.FindComponent(CharacterAnimationComponent));
+			if (anim)
+				anim.SetIKTarget(m_sProbeA, m_sProbeB, m_vProbeTarget, m_vProbeAngles);
+		}
+		else if (m_iProbeKind == 2)
+		{
+			Animation bones = m_Character.GetAnimation();
+			bones.SetBone(m_Character, bones.GetBoneIndex(m_sProbeA), vector.Zero, "0 0.05 0", 1);
+		}
+		else if (m_iProbeKind == 3)
+		{
+			CharacterAnimationComponent animation = CharacterAnimationComponent.Cast(m_Character.FindComponent(CharacterAnimationComponent));
+			if (animation)
+				animation.SetAnimAimY(0);
+		}
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void ProbeRead()
+	{
+		vector eyepiece = m_Character.VectorToLocal(Eyepiece() - m_vProbeEyepiece);
+		vector hand = BoneModel("RightHand") - m_vProbeHand;
+		vector head = BoneModel("Head") - m_vProbeHead;
+		float turn = Math.Acos(Math.Clamp(vector.Dot(CameraForward(), m_vProbeForward), -1, 1)) * Math.RAD2DEG;
+		string what = "SetAnimAimY(0)";
+		if (m_iProbeKind == 1)
+			what = string.Format("SetIKTarget(%1, %2) 5 cm up", m_sProbeA, m_sProbeB);
+		else if (m_iProbeKind == 2)
+			what = string.Format("SetBone(%1) 5 cm up", m_sProbeA);
+
+		Info(string.Format("probe %1: eyepiece moved %2 %3, right hand %4, head %5, camera turned %6 deg", what, Cm(eyepiece.Length()), eyepiece, hand, head, turn.ToString(-1, 1)));
+
+		// Take it back off: a zero SetBone, and stop calling the rest
+		if (m_iProbeKind == 2)
+		{
+			Animation bones = m_Character.GetAnimation();
+			bones.SetBone(m_Character, bones.GetBoneIndex(m_sProbeA), vector.Zero, vector.Zero, 1);
+		}
+
+		m_iProbeKind = 0;
+		GetGame().GetCallqueue().CallLater(ProbeNext, 800);
 	}
 
 	//------------------------------------------------------------------------------------------------

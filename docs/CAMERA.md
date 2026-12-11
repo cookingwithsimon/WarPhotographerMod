@@ -100,6 +100,12 @@ difference through the character's weapon IK translation (`CharacterInputContext
 hands follow the camera by IK. It is a closed loop: no table per pitch or stance, it also takes out the sideways drift
 while the body catches up with a turn, and it holds still once the gap is inside `m_fAimHoldDeadBand`.
 
+- **PC run 1 (11 Dec, 195ebed): the engine ignores a weapon IK translation set from the camera's frame update.** The
+  value reads back, but the camera moved 0.13 of 3 cm per cm pushed, so the correction ran to its limit and switched
+  itself off. Measured gaps with no correction: standing 19.4 cm at 45 down, 13.3 at 30 down, 0.4 level, 11.1 at 30
+  up, 15.7 at 45 up; crouched 15.5 / 0.7 / 12.6 at 30 down / level / 30 up; prone about 6.7 at 15 up or down. The
+  self-test now also probes the other script hooks (`SetIKTarget` bindings, `Animation.SetBone` on character bones,
+  `SetAnimAimY`) to find one that moves the camera.
 - Runs on every machine that draws the character, from the replicated aim and pose. It sends nothing over the network
   and does nothing on a dedicated server.
 - Whatever the engine itself puts in the translation is kept, and the correction is added on top.
