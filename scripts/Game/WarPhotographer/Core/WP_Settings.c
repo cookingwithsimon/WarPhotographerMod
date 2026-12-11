@@ -114,18 +114,16 @@ class WP_Settings
 	bool m_bAimHoldOnSelf = true;
 	//! ... and other characters this machine draws (other players, AI).
 	bool m_bAimHoldOnOthers = true;
-	//! Space the engine's weapon IK translation is in: WP_EAimHoldSpace.CAMERA (the held camera's own axes) or
-	//! CHARACTER (the character's axes). Unconfirmed: the -wpSelfTestAimHold calibration prints which one fits.
-	WP_EAimHoldSpace m_eAimHoldSpace = WP_EAimHoldSpace.CAMERA;
-	//! Multiplier per axis (x right, y up, z forward) from the measured error to the translation. -1 flips an axis,
-	//! 0 leaves it alone. The calibration prints the values that fit.
-	vector m_vAimHoldAxisGain = "1 1 1";
+	//! Bend the left arm too, so the left hand stays under the lens. Off if the game already moves the left hand with
+	//! the camera (the self-test's "left hand" figure says which).
+	bool m_bAimHoldLeftArm = true;
 	//! Seconds the correction takes to catch up with the error (lower = snappier, too low can shake).
 	float m_fAimHoldResponse = 0.08;
 	//! Errors smaller than this leave the correction where it is, in metres.
 	float m_fAimHoldDeadBand = 0.004;
-	//! Most the camera is moved, in metres.
-	float m_fAimHoldMaxOffset = 0.25;
+	//! If the gap stays bigger than this (metres) for most of a second while correcting, the correction gives up
+	//! until the camera is lowered, rather than twist the arms further.
+	float m_fAimHoldMaxOffset = 0.3;
 	//! The camera's eyepiece (centre of its back face) in the camera item's space, x right, y up, z forward, in metres.
 	//! Same as EYEPIECE in tools/anim/make_face_pose.py.
 	vector m_vAimHoldEyepiece = "0 0.0105 -0.09";

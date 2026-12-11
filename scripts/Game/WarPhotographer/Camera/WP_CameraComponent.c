@@ -253,10 +253,9 @@ class WP_CameraComponent : ScriptComponent
 
 		bool held;
 		bool raised;
-		CharacterControllerComponent controller;
 		if (character)
 		{
-			controller = CharacterControllerComponent.Cast(character.FindComponent(CharacterControllerComponent));
+			CharacterControllerComponent controller = CharacterControllerComponent.Cast(character.FindComponent(CharacterControllerComponent));
 			if (controller)
 			{
 				BaseWeaponManagerComponent weapons = controller.GetWeaponManagerComponent();
@@ -275,7 +274,7 @@ class WP_CameraComponent : ScriptComponent
 			OnRaisedChanged(raised);
 
 		// Owner and proxies alike, from replicated state: nothing goes over the network
-		m_AimHold.Update(owner, character, controller, raised, timeSlice);
+		m_AimHold.Update(owner, character, raised, timeSlice);
 
 		// While at the eye, turn on the camera's own input context (Configs/System/chimeraInputCommon.conf). It sits
 		// above the movement context, so the wheel adjusts exposure instead of movement speed. Contexts have to be
