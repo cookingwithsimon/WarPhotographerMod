@@ -173,7 +173,7 @@ class WP_AimHold
 			return false;
 
 		TNodeId eyeBone = anim.GetBoneIndex(EYE_BONE);
-		if (eyeBone < 0)
+		if (eyeBone == -1)
 			return false;
 
 		vector bone[4];
@@ -288,7 +288,7 @@ class WP_AimHold
 			m_aBones[i].m_iBone = anim.GetBoneIndex(names[i]);
 			m_aBones[i].Reset();
 			m_aBones[i].m_bSet = false;
-			if (m_aBones[i].m_iBone < 0)
+			if (m_aBones[i].m_iBone == -1)
 				return;
 		}
 

@@ -123,7 +123,7 @@ class WP_AimHoldTests
 		bool armsFound = true;
 		foreach (string bone : arms)
 		{
-			if (anim.GetBoneIndex(bone) < 0)
+			if (anim.GetBoneIndex(bone) == -1)
 				armsFound = false;
 		}
 
