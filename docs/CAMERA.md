@@ -131,6 +131,20 @@ What the PC runs of PR 43 found about the script hooks (11 Dec 2026):
   (`p_rfl_erc_aimspace_ads`, `p_rfl_cro_aimspace_ads`, `p_rfl_pne_ads_aimspace`) left the gaps unchanged, so those
   lines are not what swings the camera while raised.
 
+Result on the PC (PR 43, run 3 at `283a9b6`, 11 Dec 2026): all checks pass. Gap with the correction off and on:
+
+| Stance | 60 down | 45 down | 30 down | 15 down | level | 15 up | 30 up | 45 up | 60 up |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Standing | 25.0 / 0.2 | 19.4 / 0.2 | 13.5 / 0.3 | 6.9 / 0.3 | 0.4 / 0.3 | 5.7 / 0.4 | 11.0 / 0.3 | 15.7 / 0.4 | 19.8 / 0.1 |
+| Crouched | | | 15.4 / 0.3 | | 0.5 / 0.4 | | 12.7 / 0.4 | | |
+| Prone | | | | 6.8 / 0.2 | 0.3 / 0.2 | 6.2 / 0.4 | | | |
+
+The right hand held the camera exactly (0.0 cm), the left hand moved 0.6 cm at most, the camera turned 0.7 degrees at
+most, and the correction never gave up. Bending only the right arm left the left hand 10.7 cm off the camera at 30 up,
+so the game doesn't move the left hand by itself: keep `m_bAimHoldLeftArm` on. In first person the player's view moves
+with the camera, 10.5 cm at 30 up and 13.1 cm at 30 down (`m_bAimHoldOnSelf`); whether that feels right is a hands-on
+check.
+
 Check it with `run_playtest.ps1 -Auto -AimHold` (launch flag `-wpSelfTestAimHold`). It sweeps the view from 60
 degrees down to 60 up standing, plus crouched and prone, with the correction off and on. Each line gives the gap, how
 far each hand moved against the camera (the grip should hold) and how far the camera turned (it should keep its aim).

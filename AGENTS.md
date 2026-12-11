@@ -159,6 +159,9 @@ Found the hard way in this repo. Add to this list when you hit a new one.
   The Game Master editor fades its panels by opacity, so also call `SCR_MenuEditorComponent.SetVisible(false, true)`.
   A widget hidden this frame can still be in a screenshot taken a few frames later. World frame numbers run faster
   than rendered frames, so wait in ticks and milliseconds too (`m_iCaptureHideMs`).
+- **`Animation.GetBoneIndex` returns hash-like ids, and many are negative** (`RightHand` came back as -1405358722).
+  Only `-1` means "not found", so test `bone == -1`, never `bone < 0` (the aim hold skipped every arm bone until this
+  was fixed).
 - **`FileHandle.ReadArray(arr, elementSize, count)` returns bytes read, not elements.** With 4-byte ints, a full read
   returns `count * 4`.
 - **Script can't read pixels from memory.** `PixelRawData` and `ScreenshotTextureData` are opaque; go through the
