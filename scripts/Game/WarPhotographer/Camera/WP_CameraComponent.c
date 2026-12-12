@@ -50,6 +50,8 @@ class WP_CameraComponent : ScriptComponent
 	protected WP_ELens m_eLens;
 	protected AttachmentSlotComponent m_LensSlot;
 	protected IEntity m_LastMountedLens;
+	//! Client, after a lens change: world time from which the lens follows the mount again if the server refused the swap.
+	protected float m_fLensMountCheckMs;
 
 
 	[Attribute(defvalue: WP_EExposureMode.AUTO.ToString(), uiwidget: UIWidgets.ComboBox, desc: "Exposure mode at spawn", enums: ParamEnumArray.FromEnum(WP_EExposureMode), category: "WarPhotographer")]
@@ -672,7 +674,7 @@ class WP_CameraComponent : ScriptComponent
 
 		if (controller.TryStartCharacterGesture(action, durationMs))
 		{
-			Print(string.Format("[WarPhotographer] Action %1 started as a character gesture", action), LogLevel.NORMAL);
+			WP_Log.Debug(string.Format("Action %1 started as a character gesture", action));
 			return;
 		}
 
@@ -685,7 +687,7 @@ class WP_CameraComponent : ScriptComponent
 			m_iGestureCommand = anim.BindCommand("CMD_Gestures");
 
 		anim.CallCommand(m_iGestureCommand, action, 0.0);
-		Print(string.Format("[WarPhotographer] Action %1 sent to the anim graph (gesture refused)", action), LogLevel.NORMAL);
+		WP_Log.Debug(string.Format("Action %1 sent to the anim graph (gesture refused)", action));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -726,7 +728,7 @@ class WP_CameraComponent : ScriptComponent
 		if (playing != m_bCarryLogPlaying)
 		{
 			m_bCarryLogPlaying = playing;
-			Print(string.Format("[WarPhotographer] Gesture playing: %1", playing), LogLevel.NORMAL);
+			WP_Log.Debug(string.Format("Gesture playing: %1", playing));
 		}
 
 		if (playing || now < m_fCarryRetryMs)
@@ -734,7 +736,7 @@ class WP_CameraComponent : ScriptComponent
 
 		m_fCarryRetryMs = now + 500;
 		m_bCarrying = controller.TryStartCharacterGesture(ACTION_CARRY, 0);
-		Print(string.Format("[WarPhotographer] Carry gesture start: %1 (can use item %2)", m_bCarrying, controller.CanUseItem()), LogLevel.NORMAL);
+		WP_Log.Debug(string.Format("Carry gesture start: %1 (can use item %2)", m_bCarrying, controller.CanUseItem()));
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -875,10 +877,19 @@ class WP_CameraComponent : ScriptComponent
 	//! the items.
 	protected void SyncMountedLens()
 	{
-		IEntity mounted = GetMountedLensEntity();
-		if (mounted == m_LastMountedLens || m_bSwappingLens)
+		if (m_bSwappingLens)
 			return;
 
+		IEntity mounted = GetMountedLensEntity();
+		if (mounted == m_LastMountedLens)
+		{
+			// Same item as before. Straight after a lens change that is normal until the server has moved the items;
+			// if it still hasn't after m_iLensMountWaitMs, the server refused the swap: follow the lens really mounted.
+			if (!mounted || m_fLensMountCheckMs <= 0 || GetGame().GetWorld().GetWorldTime() < m_fLensMountCheckMs)
+				return;
+		}
+
+		m_fLensMountCheckMs = 0;
 		m_LastMountedLens = mounted;
 		WP_LensItemComponent lens = WP_LensItemComponent.FromEntity(mounted);
 		string mountedName = "none";
@@ -942,7 +953,10 @@ class WP_CameraComponent : ScriptComponent
 		SCR_PlayerController controller = SCR_PlayerController.Cast(GetGame().GetPlayerController());
 		RplComponent rpl = RplComponent.Cast(GetOwner().FindComponent(RplComponent));
 		if (controller && rpl)
+		{
+			m_fLensMountCheckMs = GetGame().GetWorld().GetWorldTime() + WP_Settings.Get().m_iLensMountWaitMs;
 			controller.WP_SendSwapLens(Replication.FindItemId(rpl), oldLens, m_eLens);
+		}
 
 		// Heavier lens: start the raise delay over if already at the eye.
 		if (m_bFocused)
@@ -1164,9 +1178,13 @@ class WP_CameraComponent : ScriptComponent
 				return true;
 			}
 
-			WP_Log.Warning(string.Format("Lens swap: could not move the %1 lens onto the camera, swapping without the mount", WP_LensData.GetName(newLens)));
+			// Refuse rather than swap without the mount: the old lens item would stay on the camera while a second one
+			// went into the inventory. The client goes back to the mounted lens (SyncMountedLens).
+			WP_Log.Warning(string.Format("Lens swap: could not move the %1 lens onto the camera; swap refused", WP_LensData.GetName(newLens)));
+			return false;
 		}
 
+		// No lens mount (an older camera prefab): the lens is only m_eLens, so trade the spare item for the old lens.
 		if (!inventory.TryDeleteItem(spareEntity))
 			SCR_EntityHelper.DeleteEntityAndChildren(spareEntity);
 

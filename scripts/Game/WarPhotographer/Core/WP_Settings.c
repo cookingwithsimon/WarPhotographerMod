@@ -71,6 +71,9 @@ class WP_Settings
 	// --- Camera handling (owned by Camera) ---
 	//! Seconds to change lens (plan: "Swapping takes about 3 seconds").
 	float m_fLensSwapTime = 3.8; // the KE-100 lens change clip is 113 frames
+	//! After a lens change, how long the client waits for the server to move the lens items before it takes the lens
+	//! on the camera as the real one again (a refused swap), in ms.
+	int m_iLensMountWaitMs = 3000;
 	//! Hold the advance input this long to start a lens change instead, in seconds.
 	float m_fLensSwapHoldTime = 0.5;
 	//! Seconds to change the film roll (plan: "about 4 seconds and can't be interrupted").

@@ -8,7 +8,8 @@
 // about angle slot 2 (the bone's local Z, the model's vertical axis for these parts; same as WP_AdvanceLever). The
 // moving lens and the cassette are plain model entities (not children: the inventory screen lists a weapon's children as
 // items and crashes on ones that aren't), placed every frame at the camera's transform times their local one.
-// Everything here is visual and runs on every machine from the camera component's frame update.
+// Everything here is visual and runs on every machine with a screen, from the camera component's frame update. A
+// headless machine (dedicated server) does nothing here: no bones turned, no models spawned.
 
 enum WP_ECameraPartsAction
 {
@@ -133,6 +134,9 @@ class WP_CameraParts
 	//! Start one of the part animations. nextLens: for LENS, the lens that goes on halfway through.
 	void Play(WP_ECameraPartsAction action, WP_ELens nextLens = -1)
 	{
+		if (System.IsConsoleApp())
+			return;
+
 		m_eAction = action;
 		m_fStartMs = GetGame().GetWorld().GetWorldTime();
 		m_eNextLens = nextLens;
@@ -141,6 +145,9 @@ class WP_CameraParts
 	//------------------------------------------------------------------------------------------------
 	void Stop()
 	{
+		if (System.IsConsoleApp())
+			return;
+
 		m_eAction = WP_ECameraPartsAction.NONE;
 		SetPart(m_iDoor, 0, 0);
 		SetPart(m_iKnob, 0, 0);
@@ -153,6 +160,9 @@ class WP_CameraParts
 	//! mount, hidden while the lens change shows the lens moving.
 	void Update(WP_ELens mounted, IEntity mountedEntity)
 	{
+		if (System.IsConsoleApp())
+			return;
+
 		UpdateParts(mounted);
 		HideMountedLens(mountedEntity, m_eAction == WP_ECameraPartsAction.LENS || m_fAwaitUntilMs > 0);
 		Follow();
@@ -209,7 +219,7 @@ class WP_CameraParts
 		{
 			m_bLogged = true;
 			m_bWasShown = shown;
-			Print(string.Format("[WarPhotographer] Camera parts: camera visible %1, lens model %2", shown, m_Lens != null));
+			WP_Log.Debug(string.Format("Camera parts: camera visible %1, lens model %2", shown, m_Lens != null));
 		}
 
 		// the lens at rest is the item in the camera's lens mount; this model only moves it during a lens change
@@ -418,7 +428,7 @@ class WP_CameraParts
 		Resource res = Resource.Load(model);
 		if (!res || !res.IsValid())
 		{
-			Print("[WarPhotographer] Camera parts: can't load " + model, LogLevel.WARNING);
+			WP_Log.Warning("Camera parts: can't load " + model);
 			return null;
 		}
 
@@ -432,7 +442,7 @@ class WP_CameraParts
 		VObject obj = res.GetResource().ToVObject();
 		entity.SetObject(obj, "");
 		entity.SetFlags(EntityFlags.VISIBLE, false);
-		Print(string.Format("[WarPhotographer] Camera parts: spawned %1 (mesh %2)", model, obj != null));
+		WP_Log.Debug(string.Format("Camera parts: spawned %1 (mesh %2)", model, obj != null));
 		return entity;
 	}
 }
