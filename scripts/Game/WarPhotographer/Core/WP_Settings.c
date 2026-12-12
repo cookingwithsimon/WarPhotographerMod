@@ -208,6 +208,10 @@ class WP_Settings
 	//! Re-shoot render resolution as a fraction of the widget size, and its frame-rate cap (it is a still).
 	float m_fFrontPageReshootResolution = 1.0;
 	int m_iFrontPageReshootMaxFps = 15;
+	//! Contact sheet: after it opens and after a caption is kept or cancelled, Confirm and Back are ignored for this
+	//! long, in milliseconds. Both fire when the key is released, so without it the Enter that kept a caption also
+	//! picks the frame and the Esc that cancelled it also closes the sheet.
+	int m_iSheetInputGuardMs = 400;
 
 	// --- Filing (added by Filing) ---
 	//! Drop rolls with photos on them as pickups when the carrier dies.

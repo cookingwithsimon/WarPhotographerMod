@@ -164,6 +164,12 @@ Found the hard way in this repo. Add to this list when you hit a new one.
 - **Script can't read pixels from memory.** `PixelRawData` and `ScreenshotTextureData` are opaque; go through the
   BMP file (`Capture/WP_BmpReader`). `Math.Min`/`Max` are float-only; compare ints by hand.
 - **`LineDrawCommand.m_fOutlineWidth` paints over the line**, so a white line with a black outline came out solid black. For a dark edge, draw a second, wider line in the edge colour first, then the line on top (`WP_Viewfinder.AddLine`).
+- **A script widget screen is not a menu, so the game's keys stay live under it.** With no MenuManager menu open, vanilla
+  activates `IngameContext` every frame (Esc is `MenuOpen`, the pause menu) and the character contexts stay on.
+  Activating `MenuContext` adds the menu actions but blocks nothing. Give the screen its own context with a priority
+  above the game's and no Overlay flag (like `WP_ContactSheetContext`, see [FILING](docs/FILING.md)). Vanilla
+  `MenuSelect` and `MenuBack` are click actions that fire on key **release**, so the Enter or Esc that ended typing in
+  an edit box arrives again a moment later as Select or Back; ignore them briefly.
 - UI is built from script widgets (`CanvasWidget` + `FrameSlot`), with no `.layout` files, so it needs no Workbench GUIDs.
   Keep it that way unless the UI owner decides otherwise.
 
