@@ -8,7 +8,7 @@
 //   - slightly less saturation, as dyes give
 //   - halation: a faint red-orange glow round blown highlights, light bouncing back off the film base
 //   - grain, strongest in the midtones, and a little light fall-off towards the corners
-// Integer maths per pixel, to keep it cheap. Settings: the "Film look" block in WP_Settings.
+// Integer maths per pixel, to keep it cheap. Settings, curves included: the "Film look" block in WP_Settings.
 
 class WP_FilmLookJob
 {
@@ -17,7 +17,9 @@ class WP_FilmLookJob
 	protected static const int HALATION_FROM = 205;	//!< the darkest channel above this counts as a blown highlight
 	protected static const int HALATION_MAX = 50;
 
+	protected static const int BLUR_PASSES = 4;		//!< halation blur: across, down, across, down
 	protected static ref array<int> s_aNoise;		//!< NOISE_SIZE x NOISE_SIZE grain, standard deviation 64
+	protected static ref array<float> s_aNoiseRaw;	//!< while s_aNoise is being built
 
 	protected ref WP_Image m_Image;
 	protected int m_iNextRow;
@@ -31,6 +33,9 @@ class WP_FilmLookJob
 	protected ref array<int> m_aGlowRow = {};
 	protected int m_iCellsX;
 	protected int m_iCellsY;
+	protected ref array<int> m_aBlurred = {};		//!< the blur pass being built
+	protected int m_iGlowRow;						//!< next row of cells to sample or blur
+	protected int m_iBlurPass;						//!< 0 while sampling, then 1..BLUR_PASSES
 	protected bool m_bPrepared;
 	protected bool m_bAnyGlow;
 	protected int m_iNoiseX;
@@ -49,13 +54,9 @@ class WP_FilmLookJob
 		m_iHalation = Math.Round(settings.m_fFilmHalation * 256);
 		m_fFallOff = settings.m_fFilmFallOff;
 
-		// Output level at input 0, 32, 64 ... 256
-		array<int> red = {12, 27, 56, 97, 143, 185, 219, 239, 248};
-		array<int> green = {13, 28, 55, 93, 136, 177, 211, 232, 242};
-		array<int> blue = {15, 29, 52, 84, 121, 156, 187, 209, 219};
-		BuildCurve(red, m_aCurveR);
-		BuildCurve(green, m_aCurveG);
-		BuildCurve(blue, m_aCurveB);
+		BuildCurve(settings.m_aFilmCurveRed, m_aCurveR);
+		BuildCurve(settings.m_aFilmCurveGreen, m_aCurveG);
+		BuildCurve(settings.m_aFilmCurveBlue, m_aCurveB);
 
 		for (int level = 0; level < 256; level++)
 		{
@@ -79,8 +80,15 @@ class WP_FilmLookJob
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void BuildCurve(notnull array<int> knots, notnull array<int> curve)
+	//! knots: output level at input 0, 32, 64 ... 256. A list that isn't 9 long gives a straight line (no change).
+	protected void BuildCurve(array<int> knots, notnull array<int> curve)
 	{
+		if (!knots || knots.Count() != 9)
+		{
+			WP_Log.Warning("Film look: a tone curve needs 9 values; using a straight one");
+			knots = {0, 32, 64, 96, 128, 160, 192, 224, 255};
+		}
+
 		for (int level = 0; level < 256; level++)
 		{
 			int knot = level / 32;
@@ -90,23 +98,25 @@ class WP_FilmLookJob
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Work for up to budgetMs. Returns true once the whole image is done.
+	//! Work for up to budgetMs. Returns true once the whole image is done. The grain table (once per session) and the
+	//! halation map are built a row at a time too, so no step runs much past its budget.
 	bool Step(int budgetMs)
 	{
-		if (!s_aNoise)
-		{
-			BuildNoise();
-			return false;
-		}
-
-		if (!m_bPrepared)
-		{
-			BuildGlow();
-			m_bPrepared = true;
-			return false;
-		}
-
 		int started = System.GetTickCount();
+		while (!s_aNoise || s_aNoise.Count() < NOISE_SIZE * NOISE_SIZE)
+		{
+			BuildNoiseRow();
+			if (System.GetTickCount() - started >= budgetMs)
+				return false;
+		}
+
+		while (!m_bPrepared)
+		{
+			m_bPrepared = BuildGlowRow();
+			if (System.GetTickCount() - started >= budgetMs)
+				return false;
+		}
+
 		while (m_iNextRow < m_Image.m_iHeight)
 		{
 			DevelopRow(m_iNextRow);
@@ -119,105 +129,135 @@ class WP_FilmLookJob
 	}
 
 	//------------------------------------------------------------------------------------------------
-	//! Made once and kept: near-normal noise, smeared a little so a grain is wider than one pixel.
-	protected static void BuildNoise()
+	//! Made once and kept: near-normal noise, smeared a little so a grain is wider than one pixel. One row per call:
+	//! first the raw rows, then the smeared ones (which need the raw row above, wrapping round).
+	protected static void BuildNoiseRow()
 	{
-		array<float> raw = {};
-		int count = NOISE_SIZE * NOISE_SIZE;
-		for (int i = 0; i < count; i++)
+		if (!s_aNoiseRaw)
+			s_aNoiseRaw = {};
+		if (!s_aNoise)
+			s_aNoise = {};
+
+		if (s_aNoiseRaw.Count() < NOISE_SIZE * NOISE_SIZE)
 		{
-			raw.Insert(Math.RandomFloat(-1, 1) + Math.RandomFloat(-1, 1) + Math.RandomFloat(-1, 1));
+			for (int i = 0; i < NOISE_SIZE; i++)
+			{
+				s_aNoiseRaw.Insert(Math.RandomFloat(-1, 1) + Math.RandomFloat(-1, 1) + Math.RandomFloat(-1, 1));
+			}
+			return;
 		}
 
-		s_aNoise = {};
-		for (int y = 0; y < NOISE_SIZE; y++)
+		int y = s_aNoise.Count() / NOISE_SIZE;
+		int row = y * NOISE_SIZE;
+		int rowAbove = ((y + NOISE_SIZE - 1) & (NOISE_SIZE - 1)) * NOISE_SIZE;
+		for (int x = 0; x < NOISE_SIZE; x++)
 		{
-			int row = y * NOISE_SIZE;
-			int rowAbove = ((y + NOISE_SIZE - 1) & (NOISE_SIZE - 1)) * NOISE_SIZE;
-			for (int x = 0; x < NOISE_SIZE; x++)
+			int left = (x + NOISE_SIZE - 1) & (NOISE_SIZE - 1);
+			float grain = s_aNoiseRaw[row + x] + 0.5 * s_aNoiseRaw[row + left] + 0.5 * s_aNoiseRaw[rowAbove + x];
+			// The three uniforms have deviation 1, the smear makes it 1.22
+			int stored = Math.Round(grain * 52.3);
+			s_aNoise.Insert(stored);
+		}
+
+		if (s_aNoise.Count() >= NOISE_SIZE * NOISE_SIZE)
+			s_aNoiseRaw = null;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! The halation map, one row of cells (or one row of one blur pass) per call. True once it is ready.
+	protected bool BuildGlowRow()
+	{
+		if (m_iGlowRow == 0 && m_iBlurPass == 0)
+		{
+			m_iCellsX = m_Image.m_iWidth / CELL;
+			m_iCellsY = m_Image.m_iHeight / CELL;
+			if (m_iHalation <= 0 || m_iCellsX < 2 || m_iCellsY < 2)
+				return true;
+		}
+
+		if (m_iBlurPass == 0)
+		{
+			SampleGlowRow(m_iGlowRow);
+			m_iGlowRow++;
+			if (m_iGlowRow < m_iCellsY)
+				return false;
+
+			if (!m_bAnyGlow)
+				return true;
+
+			m_iGlowRow = 0;
+			m_iBlurPass = 1;
+			return false;
+		}
+
+		// Two passes each way: odd passes across, even passes down
+		if (m_iBlurPass - (m_iBlurPass / 2) * 2 == 1)
+			BlurGlowRow(m_iGlowRow, 1, 0);
+		else
+			BlurGlowRow(m_iGlowRow, 0, 1);
+
+		m_iGlowRow++;
+		if (m_iGlowRow < m_iCellsY)
+			return false;
+
+		m_aGlow = m_aBlurred;
+		m_aBlurred = {};
+		m_iGlowRow = 0;
+		m_iBlurPass++;
+		return m_iBlurPass > BLUR_PASSES;
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Glow for one row of 8x8 cells: how far the darkest channel of four sample pixels is above HALATION_FROM.
+	protected void SampleGlowRow(int cy)
+	{
+		for (int cx = 0; cx < m_iCellsX; cx++)
+		{
+			// Four pixels stand for the 8x8 cell
+			int sum = 0;
+			for (int s = 0; s < 4; s++)
 			{
-				int left = (x + NOISE_SIZE - 1) & (NOISE_SIZE - 1);
-				float grain = raw[row + x] + 0.5 * raw[row + left] + 0.5 * raw[rowAbove + x];
-				// The three uniforms have deviation 1, the smear makes it 1.22
-				int stored = Math.Round(grain * 52.3);
-				s_aNoise.Insert(stored);
+				int px = cx * CELL + 2 + (s & 1) * 4;
+				int py = cy * CELL + 2 + (s >> 1) * 4;
+				int c = m_Image.m_aPixels[py * m_Image.m_iWidth + px];
+				int low = (c >> 16) & 255;
+				int g = (c >> 8) & 255;
+				int b = c & 255;
+				if (g < low)
+					low = g;
+				if (b < low)
+					low = b;
+
+				low = low - HALATION_FROM;
+				if (low > HALATION_MAX)
+					low = HALATION_MAX;
+				if (low > 0)
+					sum += low;
 			}
+
+			if (sum > 0)
+				m_bAnyGlow = true;
+
+			m_aGlow.Insert(sum * 4);
 		}
 	}
 
 	//------------------------------------------------------------------------------------------------
-	protected void BuildGlow()
+	//! Five-cell average along one axis, for one row of cells, into m_aBlurred.
+	protected void BlurGlowRow(int cy, int stepX, int stepY)
 	{
-		m_iCellsX = m_Image.m_iWidth / CELL;
-		m_iCellsY = m_Image.m_iHeight / CELL;
-		if (m_iHalation <= 0 || m_iCellsX < 2 || m_iCellsY < 2)
-			return;
-
-		for (int cy = 0; cy < m_iCellsY; cy++)
+		for (int cx = 0; cx < m_iCellsX; cx++)
 		{
-			for (int cx = 0; cx < m_iCellsX; cx++)
+			int sum = 0;
+			for (int k = -2; k <= 2; k++)
 			{
-				// Four pixels stand for the 8x8 cell
-				int sum = 0;
-				for (int s = 0; s < 4; s++)
-				{
-					int px = cx * CELL + 2 + (s & 1) * 4;
-					int py = cy * CELL + 2 + (s >> 1) * 4;
-					int c = m_Image.m_aPixels[py * m_Image.m_iWidth + px];
-					int low = (c >> 16) & 255;
-					int g = (c >> 8) & 255;
-					int b = c & 255;
-					if (g < low)
-						low = g;
-					if (b < low)
-						low = b;
-
-					low = low - HALATION_FROM;
-					if (low > HALATION_MAX)
-						low = HALATION_MAX;
-					if (low > 0)
-						sum += low;
-				}
-
-				if (sum > 0)
-					m_bAnyGlow = true;
-
-				m_aGlow.Insert(sum * 4);
+				int sx = Math.ClampInt(cx + k * stepX, 0, m_iCellsX - 1);
+				int sy = Math.ClampInt(cy + k * stepY, 0, m_iCellsY - 1);
+				sum += m_aGlow[sy * m_iCellsX + sx];
 			}
+
+			m_aBlurred.Insert(sum / 5);
 		}
-
-		if (!m_bAnyGlow)
-			return;
-
-		for (int pass = 0; pass < 2; pass++)
-		{
-			BlurGlow(1, 0);
-			BlurGlow(0, 1);
-		}
-	}
-
-	//------------------------------------------------------------------------------------------------
-	//! Five-cell average along one axis.
-	protected void BlurGlow(int stepX, int stepY)
-	{
-		array<int> blurred = {};
-		for (int cy = 0; cy < m_iCellsY; cy++)
-		{
-			for (int cx = 0; cx < m_iCellsX; cx++)
-			{
-				int sum = 0;
-				for (int k = -2; k <= 2; k++)
-				{
-					int sx = Math.ClampInt(cx + k * stepX, 0, m_iCellsX - 1);
-					int sy = Math.ClampInt(cy + k * stepY, 0, m_iCellsY - 1);
-					sum += m_aGlow[sy * m_iCellsX + sx];
-				}
-
-				blurred.Insert(sum / 5);
-			}
-		}
-
-		m_aGlow = blurred;
 	}
 
 	//------------------------------------------------------------------------------------------------

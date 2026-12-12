@@ -288,8 +288,13 @@ class WP_Settings
 	int m_iCaptureHideMs = 60;
 	int m_iCaptureHideMaxMs = 400;
 
-	// Film look: the colour print stock baked into every stored photo (Capture: WP_FilmLookJob, which holds the curves)
+	// Film look: the colour print stock baked into every stored photo (Capture: WP_FilmLookJob)
 	bool m_bFilmLook = true;
+	//! Tone curve per colour layer: output level at input 0, 32, 64 ... 256, 9 values each. Soft toe, rolled-off
+	//! highlights, and blue held back for a warm stock.
+	ref array<int> m_aFilmCurveRed = {12, 27, 56, 97, 143, 185, 219, 239, 248};
+	ref array<int> m_aFilmCurveGreen = {13, 28, 55, 93, 136, 177, 211, 232, 242};
+	ref array<int> m_aFilmCurveBlue = {15, 29, 52, 84, 121, 156, 187, 209, 219};
 	//! 1 = the game's own colours.
 	float m_fFilmSaturation = 0.9;
 	//! Grain in levels out of 255, at its strongest in the midtones. On top of the ISO grain of the photo look.

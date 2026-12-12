@@ -13,15 +13,19 @@ prefab can point them somewhere else.
 | Raise to the eye | Right mouse | LT | Camera drawn |
 | Shutter | Left mouse | RT | Raised |
 | Focus (hold, let go to keep it) | Middle mouse | R3 | Raised |
-| Film advance lever; change film on an empty roll | R (tap) | X (tap) | Drawn |
-| Change film early | R (hold) | X (hold) | Drawn |
+| Film advance lever; change film on an empty roll | R (tap) | X (tap, raised only) | Drawn (gamepad: raised) |
+| Change film early | R (hold) | X (hold, raised only) | Drawn (gamepad: raised) |
 | Exposure mode: Auto, A, S, M, then Auto | V | D-pad right | Drawn |
 | Pick the value to adjust (shutter or aperture, Manual only) | N (tap) | D-pad left (tap) | Drawn |
-| Change lens (next carried lens, about 3 s) | H, or hold N | Hold d-pad left | Drawn |
+| Change lens (next carried lens, about 3.8 s) | H, or hold N | Hold d-pad left | Drawn |
 | Adjust the selected value | Mouse wheel | D-pad up / down | Raised |
 | Turn the camera on its side (2:3 portrait) or back level (3:2) | O | Y | Raised |
 
 Notes:
+
+- The film advance has its own actions because the game's `CharacterReload` only reports a press on release, so a hold
+  never registered: `WP_CameraAdvance` (R) and, for the gamepad, `WP_CameraAdvancePad` (X) in `WP_CameraRaisedContext`
+  only. Lowered, X stays the game's interact (tap) and reload (hold), so on a gamepad the film is wound at the eye.
 
 - V is the vanilla fire-mode key. The camera has one fire mode and one muzzle, so the vanilla action does nothing while
   the camera is in hand.

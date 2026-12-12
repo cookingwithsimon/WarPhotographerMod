@@ -42,7 +42,7 @@ deleted at start, because shot ids restart.
 ## Film look
 
 `WP_FilmLookJob` runs between the shrink and the DDS writer, so the look is baked into the stored image and every
-screen and upload shows it: a warm, contrasty colour stock (one tone curve per channel, in the job), slightly lower
+screen and upload shows it: a warm, contrasty colour stock (one tone curve per channel, `m_aFilmCurve...` in `WP_Settings`), slightly lower
 saturation, halation round blown highlights, grain and a little corner fall-off. Settings: `m_bFilmLook` and the
 `m_fFilm...` values. With it a photo takes about 5 s to finish in the background at a 3 ms slice, so up to
 `m_iCaptureQueueMax` (12) shots can wait.

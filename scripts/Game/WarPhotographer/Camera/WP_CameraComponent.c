@@ -72,6 +72,9 @@ class WP_CameraComponent : ScriptComponent
 	[Attribute(defvalue: "WP_CameraAdvance", desc: "Input action: tap = film advance lever (or change film on an empty roll), hold = change film early. Its own action (R) because the game's CharacterReload only reports the press on release, so a hold never registered", category: "WarPhotographer Input")]
 	protected string m_sActionAdvance;
 
+	[Attribute(defvalue: "WP_CameraAdvancePad", desc: "Gamepad film advance (X), at the eye only (WP_CameraRaisedContext): lowered, X is the game's interact and reload", category: "WarPhotographer Input")]
+	protected string m_sActionAdvancePad;
+
 	[Attribute(defvalue: "WP_CameraSetting", desc: "Input action: tap = select which exposure value the adjust input changes, hold = change lens", category: "WarPhotographer Input")]
 	protected string m_sActionSelectSetting;
 
@@ -1282,6 +1285,8 @@ class WP_CameraComponent : ScriptComponent
 
 		input.AddActionListener(m_sActionAdvance, EActionTrigger.DOWN, OnAdvanceDown);
 		input.AddActionListener(m_sActionAdvance, EActionTrigger.UP, OnAdvanceUp);
+		input.AddActionListener(m_sActionAdvancePad, EActionTrigger.DOWN, OnAdvanceDown);
+		input.AddActionListener(m_sActionAdvancePad, EActionTrigger.UP, OnAdvanceUp);
 		input.AddActionListener(m_sActionSelectSetting, EActionTrigger.DOWN, OnSelectDown);
 		input.AddActionListener(m_sActionSelectSetting, EActionTrigger.UP, OnSelectUp);
 		input.AddActionListener(m_sActionValueUp, EActionTrigger.DOWN, OnValueUp);
@@ -1306,6 +1311,8 @@ class WP_CameraComponent : ScriptComponent
 		{
 			input.RemoveActionListener(m_sActionAdvance, EActionTrigger.DOWN, OnAdvanceDown);
 			input.RemoveActionListener(m_sActionAdvance, EActionTrigger.UP, OnAdvanceUp);
+			input.RemoveActionListener(m_sActionAdvancePad, EActionTrigger.DOWN, OnAdvanceDown);
+			input.RemoveActionListener(m_sActionAdvancePad, EActionTrigger.UP, OnAdvanceUp);
 			input.RemoveActionListener(m_sActionSelectSetting, EActionTrigger.DOWN, OnSelectDown);
 			input.RemoveActionListener(m_sActionSelectSetting, EActionTrigger.UP, OnSelectUp);
 			input.RemoveActionListener(m_sActionShutter, EActionTrigger.DOWN, OnShutterDown);
