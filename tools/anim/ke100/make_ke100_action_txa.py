@@ -28,6 +28,7 @@ ACTIONS = {"shutter": "Shutter", "wind": "Wind", "finger_out": "FingerOut", "fin
 SRC = os.path.join(ROOT, "tools", "anim", "ke100", "actions")
 OUT = os.path.join(ANIMS, "KE100", "Actions")
 HOLD_MM = 0.05  # a frame within this of the one before it only holds the pose
+ACTION_LENSES = [lens for lens in LENSES if lens != "carry"]  # the carry hold is a pose only, with no action exports
 
 
 def to_enfusion(m):
@@ -110,7 +111,7 @@ def main():
             ref = parse_txa(os.path.join(ANIMS, "WP_Camera_FaceADS_%s.txa" % face))
             fixed = game_keys(ref)
             _, ref_frames = read_action(os.path.join(SRC, "WP_KE100_%s_%s_50.txt" % (action, stance)))
-            for lens in LENSES:
+            for lens in ACTION_LENSES:
                 tag = "%s_%s_%s" % (action, stance, lens)
                 if only and tag not in only:
                     continue

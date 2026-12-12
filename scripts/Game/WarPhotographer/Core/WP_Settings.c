@@ -70,13 +70,16 @@ class WP_Settings
 
 	// --- Camera handling (owned by Camera) ---
 	//! Seconds to change lens (plan: "Swapping takes about 3 seconds").
-	float m_fLensSwapTime = 3.0;
+	float m_fLensSwapTime = 3.8; // the KE-100 lens change clip is 113 frames
+	//! After a lens change, how long the client waits for the server to move the lens items before it takes the lens
+	//! on the camera as the real one again (a refused swap), in ms.
+	int m_iLensMountWaitMs = 3000;
 	//! Hold the advance input this long to start a lens change instead, in seconds.
 	float m_fLensSwapHoldTime = 0.5;
 	//! Seconds to change the film roll (plan: "about 4 seconds and can't be interrupted").
-	float m_fRollChangeTime = 4.0;
+	float m_fRollChangeTime = 7.6; // film out (101 frames) then film in (127 frames)
 	//! Seconds one stroke of the film advance lever takes.
-	float m_fFilmAdvanceTime = 0.35;
+	float m_fFilmAdvanceTime = 0.8; // the wind clip is 25 frames
 	//! Breathing sway at the eye, standing still, rested, 50mm, in degrees.
 	float m_fSwayAmplitude = 0.25;
 	//! Breathing rate in Hz.
@@ -268,7 +271,7 @@ class WP_Settings
 	//! Take a real image at every shutter press on this machine. Off: every photo keeps its captioned frame.
 	bool m_bCaptureEnabled = true;
 	//! Shots waiting to be shrunk and encoded; a shot beyond this gets no image (a long burst on a slow PC).
-	int m_iCaptureQueueMax = 4;
+	int m_iCaptureQueueMax = 12;
 	//! Give up on a screenshot file after this long and stop capturing on this machine.
 	int m_iCaptureFileWaitMs = 5000;
 	//! Keep the full-screen BMP of each shot next to its image (debugging only: about 11 MB a shot at 1440p).
@@ -284,6 +287,22 @@ class WP_Settings
 	int m_iCaptureHideTicks = 2;
 	int m_iCaptureHideMs = 60;
 	int m_iCaptureHideMaxMs = 400;
+
+	// Film look: the colour print stock baked into every stored photo (Capture: WP_FilmLookJob)
+	bool m_bFilmLook = true;
+	//! Tone curve per colour layer: output level at input 0, 32, 64 ... 256, 9 values each. Soft toe, rolled-off
+	//! highlights, and blue held back for a warm stock.
+	ref array<int> m_aFilmCurveRed = {12, 27, 56, 97, 143, 185, 219, 239, 248};
+	ref array<int> m_aFilmCurveGreen = {13, 28, 55, 93, 136, 177, 211, 232, 242};
+	ref array<int> m_aFilmCurveBlue = {15, 29, 52, 84, 121, 156, 187, 209, 219};
+	//! 1 = the game's own colours.
+	float m_fFilmSaturation = 0.9;
+	//! Grain in levels out of 255, at its strongest in the midtones. On top of the ISO grain of the photo look.
+	float m_fFilmGrain = 7;
+	//! Red-orange glow round blown highlights, 0-1.
+	float m_fFilmHalation = 0.5;
+	//! How much darker the corners are, 0-1.
+	float m_fFilmFallOff = 0.14;
 
 	// Uploads and the server's images (Capture: WP_ImageUploader, WP_ImageStore)
 	//! Admin switch for real photo images. Off: nothing is uploaded; photos use the re-shoot or the captioned frame.
@@ -320,6 +339,10 @@ class WP_Settings
 	int m_iRollThumbLongSide = 240;
 	//! Thumbnails queue behind each other on the photographer's machine (about a second each), so they wait longer.
 	int m_iRollThumbTimeoutMs = 180000;
+
+	// --- Camera sounds (owned by Camera) ---
+	//! Play the shutter and film-wind sounds (Sounds/WarPhotographer/Camera). Only the photographer hears them so far.
+	bool m_bCameraSounds = true;
 
 	//------------------------------------------------------------------------------------------------
 	static WP_Settings Get()

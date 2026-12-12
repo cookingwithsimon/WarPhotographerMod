@@ -17,6 +17,8 @@ modded class SCR_BaseGameMode
 
 		if (System.IsCLIParam("wpSelfTest"))
 			GetGame().GetCallqueue().CallLater(WP_SelfTest.Start, 8000);
+		else if (System.IsCLIParam("wpPlaytest"))
+			GetGame().GetCallqueue().CallLater(WP_SelfTest.StartPlaytest, 8000);
 
 		// Capture format test (Capture/WP_CaptureSpike.c)
 		if (System.IsCLIParam("wpCaptureSpike"))
@@ -42,6 +44,63 @@ class WP_SelfTest
 	{
 		s_Test = new WP_SelfTest();
 		s_Test.Step1_Spawn();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! -wpPlaytest: hands-on session only. The same press character (camera, film, kit) and AI subject as the self-test,
+	//! possessed by the local player, and no automated checks or actions at all.
+	static void StartPlaytest()
+	{
+		s_Test = new WP_SelfTest();
+		vector photographerPos = s_Test.Ground(2853.8, 2969.4);
+		s_Test.m_Photographer = s_Test.Spawn("{433317C095054D6A}Prefabs/Characters/WarPhotographer/WP_Character_Press_US.et", photographerPos);
+		s_Test.m_Subject = s_Test.Spawn(SUBJECT_PREFAB, s_Test.Ground(photographerPos[0], photographerPos[2] + 15), 180);
+
+		PlayerController pc = GetGame().GetPlayerController();
+		if (pc && s_Test.m_Photographer)
+		{
+			pc.SetControlledEntity(s_Test.m_Photographer);
+			SCR_EditorManagerEntity editor = SCR_EditorManagerEntity.GetInstance();
+			if (editor && editor.IsOpened())
+				editor.Close(false, false);
+		}
+
+		Print("[WarPhotographer] Playtest set up at " + photographerPos.ToString(), LogLevel.NORMAL);
+		GetGame().GetCallqueue().CallLater(s_Test.LogStorages, 3000);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Playtest: list what each of the photographer's storages holds, flagging entities with no inventory item
+	//! component (the inventory screen crashes on those).
+	protected void LogStorages()
+	{
+		if (!m_Photographer)
+			return;
+
+		InventoryStorageManagerComponent manager = InventoryStorageManagerComponent.Cast(m_Photographer.FindComponent(InventoryStorageManagerComponent));
+		if (!manager)
+			return;
+
+		array<BaseInventoryStorageComponent> storages = {};
+		manager.GetStorages(storages);
+		foreach (BaseInventoryStorageComponent storage : storages)
+		{
+			array<IEntity> items = {};
+			storage.GetAll(items);
+			string owner = "?";
+			if (storage.GetOwner() && storage.GetOwner().GetPrefabData())
+				owner = storage.GetOwner().GetPrefabData().GetPrefabName();
+			foreach (IEntity item : items)
+			{
+				string name = item.ClassName();
+				if (item.GetPrefabData())
+					name = item.GetPrefabData().GetPrefabName();
+				bool ok = item.FindComponent(InventoryItemComponent) != null;
+				Print(string.Format("[WarPhotographer] Storage %1 (%2) holds %3 %4", storage.ClassName(), owner, name, ok), LogLevel.NORMAL);
+				if (!ok)
+					Print("[WarPhotographer] ^ NO InventoryItemComponent: this crashes the inventory screen", LogLevel.WARNING);
+			}
+		}
 	}
 
 	//------------------------------------------------------------------------------------------------
