@@ -21,8 +21,8 @@
 //   N / d-pad left, tap            pick which value the wheel changes (only Manual has two: shutter or aperture)
 //   H, or N / d-pad left held      change to the next carried lens (about 3 s, can't shoot meanwhile)
 //   mouse wheel / d-pad up, down   change the selected value (raised)
-//   middle mouse / R3, hold        autofocus on the centre of the frame; let go and the focus stays there, so you can
-//   (raised)                       focus on a subject and then reframe (WP_CameraFocus)
+//   middle mouse / RB, hold        autofocus on the centre of the frame; let go and the focus stays there, so you can
+//   (raised)                       focus on a subject and then reframe (WP_CameraFocus, gamepad WP_CameraFocusPad)
 //
 // The film in the camera is a WP_FilmRollComponent item in the photographer's inventory, marked loaded by the Filing
 // module (WP_FilmRollComponent.FindLoadedRoll). The first shot loads a spare on its own (the camera comes loaded);
@@ -100,6 +100,12 @@ class WP_CameraComponent : ScriptComponent
 	[Attribute(defvalue: "WP_CameraFocus", desc: "Input action (raised): hold to autofocus on the centre of the frame; let go to keep that focus", category: "WarPhotographer Input")]
 	protected string m_sActionFocus;
 
+	// The gamepad has its own focus action, only in WP_CameraRaisedContext. On R3 it fought the right stick (pressing the
+	// stick you aim with nudges the aim) and vanilla R3 while aiming (CharacterLeanToggleADSRight). RB while raised only
+	// takes over vanilla freelook, which the viewfinder has no use for.
+	[Attribute(defvalue: "WP_CameraFocusPad", desc: "Input action (raised, gamepad): hold to autofocus on the centre of the frame; let go to keep that focus (RB)", category: "WarPhotographer Input")]
+	protected string m_sActionFocusPad;
+
 	[Attribute(defvalue: "WP_CameraOrientation", desc: "Input action (raised): turn the camera on its side (2:3 portrait frame) or back level (3:2)", category: "WarPhotographer Input")]
 	protected string m_sActionOrientation;
 
@@ -136,6 +142,10 @@ class WP_CameraComponent : ScriptComponent
 	protected float m_fFocusTarget = -1;
 	protected float m_fNextFocusTraceMs;
 	protected bool m_bFocusHeld;
+
+	//! Client: the gamepad focus button is down. Its action only lives in the raised context, so its UP can be lost when
+	//! the camera comes down with it held; lowering lets go for it (OnRaisedChanged).
+	protected bool m_bFocusPadHeld;
 
 	//! Client: the camera is turned on its side, so the frame is 2:3 instead of 3:2.
 	protected bool m_bPortrait;
@@ -336,6 +346,11 @@ class WP_CameraComponent : ScriptComponent
 			StopShake();
 			StopTick();
 			m_FocusSubject = null;
+			if (m_bFocusPadHeld)
+			{
+				m_bFocusPadHeld = false;
+				SetFocusButton(false);
+			}
 		}
 
 		GetOnFocusChanged().Invoke(this, enable);
@@ -954,6 +969,11 @@ class WP_CameraComponent : ScriptComponent
 		input.AddActionListener(m_sActionShutter, EActionTrigger.DOWN, OnShutterDown);
 		input.AddActionListener(m_sActionFocus, EActionTrigger.DOWN, OnFocusDown);
 		input.AddActionListener(m_sActionFocus, EActionTrigger.UP, OnFocusUp);
+		if (!m_sActionFocusPad.IsEmpty())
+		{
+			input.AddActionListener(m_sActionFocusPad, EActionTrigger.DOWN, OnFocusPadDown);
+			input.AddActionListener(m_sActionFocusPad, EActionTrigger.UP, OnFocusPadUp);
+		}
 		input.AddActionListener(m_sActionOrientation, EActionTrigger.DOWN, OnOrientationDown);
 		m_bInputsHooked = true;
 	}
@@ -978,6 +998,11 @@ class WP_CameraComponent : ScriptComponent
 			input.RemoveActionListener(m_sActionLens, EActionTrigger.DOWN, OnLensDown);
 			input.RemoveActionListener(m_sActionFocus, EActionTrigger.DOWN, OnFocusDown);
 			input.RemoveActionListener(m_sActionFocus, EActionTrigger.UP, OnFocusUp);
+			if (!m_sActionFocusPad.IsEmpty())
+			{
+				input.RemoveActionListener(m_sActionFocusPad, EActionTrigger.DOWN, OnFocusPadDown);
+				input.RemoveActionListener(m_sActionFocusPad, EActionTrigger.UP, OnFocusPadUp);
+			}
 			input.RemoveActionListener(m_sActionOrientation, EActionTrigger.DOWN, OnOrientationDown);
 		}
 
@@ -986,6 +1011,7 @@ class WP_CameraComponent : ScriptComponent
 		m_bAdvanceHeld = false;
 		m_bSelectHeld = false;
 		m_bFocusHeld = false;
+		m_bFocusPadHeld = false;
 		m_bInputsHooked = false;
 	}
 
@@ -1000,6 +1026,26 @@ class WP_CameraComponent : ScriptComponent
 	protected void OnFocusUp(float value = 0.0, EActionTrigger reason = 0)
 	{
 		WP_Log.Debug(string.Format("Focus button up (input, value %1)", value));
+		SetFocusButton(false);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	//! Gamepad focus button (RB while raised). Same as the mouse button, but remembered so lowering can let go of it.
+	protected void OnFocusPadDown(float value = 0.0, EActionTrigger reason = 0)
+	{
+		WP_Log.Debug(string.Format("Focus button down (gamepad, value %1)", value));
+		m_bFocusPadHeld = true;
+		SetFocusButton(true);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void OnFocusPadUp(float value = 0.0, EActionTrigger reason = 0)
+	{
+		WP_Log.Debug(string.Format("Focus button up (gamepad, value %1)", value));
+		if (!m_bFocusPadHeld)
+			return;
+
+		m_bFocusPadHeld = false;
 		SetFocusButton(false);
 	}
 

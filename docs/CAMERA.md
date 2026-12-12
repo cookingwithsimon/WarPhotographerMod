@@ -12,7 +12,7 @@ prefab can point them somewhere else.
 | --- | --- | --- | --- |
 | Raise to the eye | Right mouse | LT | Camera drawn |
 | Shutter | Left mouse | RT | Raised |
-| Focus (hold, let go to keep it) | Middle mouse | R3 | Raised |
+| Focus (hold, let go to keep it) | Middle mouse | RB | Raised |
 | Film advance lever; change film on an empty roll | R (tap) | X (tap) | Drawn |
 | Change film early | R (hold) | X (hold) | Drawn |
 | Exposure mode: Auto, A, S, M, then Auto | V | D-pad right | Drawn |
@@ -42,6 +42,16 @@ Notes:
   before stepping again. (Action listeners didn't work for the wheel: `VALUE` stepped every frame while the value
   lingered, `DOWN` fired once per raise.) The d-pad keeps a `DOWN` listener: one step per press, no repeat when held.
 
+- The gamepad focus button is RB, in its own action, `WP_CameraFocusPad`, which is only in `WP_CameraRaisedContext`
+  (the mouse keeps `WP_CameraFocus`). It used to be R3, which fought the aim: you hold the focus button while you put
+  the brackets on a subject, and pressing the stick you aim with nudges the aim off it. While aiming, vanilla R3 is also
+  `CharacterLeanToggleADSRight` (and R3 lowered is `CharacterMelee`), so R3 now keeps its vanilla meaning everywhere:
+  you can lean out of cover with the camera up. RB is pressed with the shutter finger, like a back-button focus on a
+  real camera: RB to focus, let go, reframe, RT to shoot. Vanilla RB is in `PlayerCameraContext` (Priority 40): hold for
+  freelook, tap to reset it, double tap for `FocusToggle` (the zoom-in "focus"). The camera's context at 45 takes RB
+  only while raised, where the viewfinder has no use for those; lowered, RB is vanilla. If RB is let go after the
+  camera came down (the action's UP is lost with its context), lowering lets go of the focus for it. The left bumper
+  stays vanilla push-to-talk.
 - The orientation action (`WP_CameraOrientation`) is only in `WP_CameraRaisedContext`, so Y keeps its vanilla meaning
   with the camera lowered. Whether the raised context also stops the vanilla Y action while raised needs checking on the
   PC.
